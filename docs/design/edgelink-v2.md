@@ -1,6 +1,6 @@
 # EdgeLink：替代 FRP 的反向边缘传输与原生去重协议设计（v2）
 
-状态：已完成架构评审与 Wave 1–4 终态流式去重（`EDG2_STREAM`）、零明文泄漏护栏、多出口标签隔离及 `SIGUSR2 + sd_notify` 落地，归属独立工程仓 **`edgefabric`**（主程序 `cmd/edgefabric`，配套 `scripts/anytls/`）。
+状态：已完成架构评审、Wave 1–4 终态流式去重（`EDG2_STREAM`）、零明文泄漏护栏、多出口标签隔离、`SIGUSR2 + sd_notify` 无缝升级、静态反向 L4 TCP 隧道（`tcp_listeners`/`tcp_routes`）补齐及全网四出口零 FRP 迁移，公共库已导出至 `pkg/{edg2,webpstage}`，归属独立工程仓 **`edgefabric`**（主程序 `cmd/edgefabric`，配套 `scripts/anytls/` 与 `scripts/anytls-console/`）。
 
 ## 1. 背景与现状痛点
 
@@ -44,7 +44,7 @@
 ### 首版明确裁剪（非目标 / 延后至 Phase 4 前按需评估）
 
 - **不做通用正向代理 / 翻墙协议**：不实现客户端指定任意外网 `host:port` 的 SOCKS5/CONNECT 转发。
-- **首版不做 `mode: tcp`（L4 任意 TCP 透传）**：现网核心压力 100% 来自 HTTP/HTTPS/SSE/WS；首版砍掉 L4 透传可收敛协议面并杜绝误配把 TLS-in-TLS 流量引上雨云高敏机（待 FRP 退场前按需独立补齐）。
+- **首版不做 `mode: tcp`（L4 任意 TCP 透传）**：现网核心压力 100% 来自 HTTP/HTTPS/SSE/WS；首版砍掉 L4 透传可收敛协议面并杜绝误配把 TLS-in-TLS 流量引上雨云高敏机（**演进注记**：后续已在 FRP 退场阶段按需补齐静态反向 L4 TCP 隧道 `tcp_listeners`/`tcp_routes`，并完成全网四出口零 FRP 迁移）。
 - **首版不做“同域名跨多台内网机多活自动切换”**：允许**多台内网机按不同域名分片接入同一出口**（如节点 A 负责 `api2`，节点 B 负责 `lingualink`），但同一时刻每个 `Host` 仅绑定唯一 `node_id`（仅允许同机升级时同 `node_id` 新旧实例接力），避免跨机缓存不一致触发缺块风暴。
 - **不承诺仅靠换协议绕过 1:1 大流量对称中转风控**：高吞吐不可去重业务仍须原生部署在公网机，或分流至家宽公网 IPv6 / 无对等风控出口（如 HK）。
 
@@ -56,7 +56,7 @@
 
 | 风控维度 | 风险来源 | EdgeLink 根治对策 |
 |---|---|---|
-| **1. 端口与协议指纹** | `:7000`、自定义二进制握手、翻墙 `paddingScheme` 特征、Go 1.24 降级 TLS 指纹 | 彻底关闭 `:7000`；外层 100% 走标准 **Caddy `:443` TLS 1.3 + `h2`**，**绝不引入 `anytls` 的 `paddingScheme`**；`cmd/edgelink` 必须复制 `godebug*.go` 保持 Go 1.27+ 原生 TLS 指纹；绝不使用 HTTP `CONNECT`；未认证探测返回与主站一致的 `404`。 |
+| **1. 端口与协议指纹** | `:7000`、自定义二进制握手、翻墙 `paddingScheme` 特征、Go 1.24 降级 TLS 指纹 | 彻底关闭 `:7000`；外层 100% 走标准 **Caddy `:443` TLS 1.3 + `h2`**，**绝不引入 `anytls` 的 `paddingScheme`**；`cmd/edgefabric` 必须维护 `godebug*.go` 保持 Go 1.27+ 原生 TLS 指纹；绝不使用 HTTP `CONNECT`；未认证探测返回与主站一致的 `404`。 |
 | **2. 冷门 SNI 暴露** | 单独为控制通道开冷门 `<control-host>`，呈现“单一源 IP 24h 独占大流量 SNI” | **直接复用高流量已备案主业务域名本身作为 Carrier 入口 SNI**，路径采用普通 API 风格（如 `/api/v1/_sync/carrier`），在 SNI 层混入正常公网访客群。 |
 | **3. TLS-in-TLS 与反向约束** | 隧道内嵌套 TLS 握手；正向代理访问海量随机外网 IP | HTTP/API 由出口 Caddy 终结外部 TLS，隧道内为明文 HTTP 头 + `EDG2` 帧，**零 TLS-in-TLS**；出口仅与固定 1~2 个内网接入点通信，只路由内网显式注册的白名单目标，进程与防火墙硬禁止出站连接随机公网 IP。 |
 | **4. 字节对称 + PPS 包数对称** | 1:1 字节比触发对等流量封停；**SSE 逐 token 小包导致进出网卡 1:1 PPS 镜像** | 上行靠 `EDG2` + `libwebp` 压至 30×–80×；下行 SSE **首包 0ms 立即 flush 保 TTFB**，后续响应流做 **`3ms` 或 `4 KiB` 微批合并（Micro-batch Coalescing）**，人眼无感但隧道 PPS 降 5×–15×，彻底打碎逐包时序关联。 |
@@ -69,13 +69,13 @@
 
 ### 4.1 拓扑与代码拆分形态
 
-在 `anytls-go` 中**新建独立命令 `cmd/edgelink`**（含 `edge`、`lan` 子命令），不污染面向 1 GiB ARM64 路由器的 `cmd/dedup`；将可复用模块抽离为共享内部包，实现零代码复制与统一 `-race` 测试：
+在独立工程仓 `edgefabric` 中**维护主命令 `cmd/edgefabric`**（含 `edge`、`lan`、`version` 子命令；历史最初抽离自 `anytls-go`，不污染面向 1 GiB ARM64 路由器的 `cmd/dedup`）；将可复用模块导出至 `pkg/`、核心引擎收敛在 `internal/`，实现零代码复制与统一 `-race` 测试：
 
-- `internal/edg2`：从 `cmd/dedup` 抽离 `cdc.go`、`lru.go`、`frame.go`、`zstd.go`（纯算法与缓存，零 HTTP/传输耦合）；
-- `internal/webpstage`：抽离原生 `libwebp` 调度与像素预算（复用 `internal/webpnative`）；
-- `internal/edgemux`：**全新实现**带严格 Per-Stream Credit 流控与独立双向半关闭的多路复用器（**严禁直接复用 `proxy/session`**，因 `proxy/session` 的阻塞 `recvCh(16)` 会单慢流死锁整条 Carrier，且收到 `cmdFIN` 直接删除 stream 无法承载长 SSE 半关闭）；
+- `pkg/edg2`：历史抽离自 `cmd/dedup` 的 `cdc.go`、`lru.go`、`frame.go`、`zstd.go`（纯算法与缓存，零 HTTP/传输耦合，已导出为公共基础库）；
+- `pkg/webpstage`：流式内联 `libwebp` 调度与像素预算公共库（复用 `internal/webpnative`）；
+- `internal/edgemux`：**全新实现**带严格 Per-Stream Credit 流控与独立双向半关闭的多路复用器（**严禁直接复用历史上游 `proxy/session`**，因 `proxy/session` 的阻塞 `recvCh(16)` 会单慢流死锁整条 Carrier，且收到 `cmdFIN` 直接删除 stream 无法承载长 SSE 半关闭）；
 - `internal/hotreload`：多 UDS/TCP Listener FD 继承（强制 `SetUnlinkOnClose(false)`）与状态管道交接；
-- `cmd/edgelink/godebug*.go`：同步复制自 `cmd/dedup`，锁死 Go 1.27+ TLS 默认值。
+- `cmd/edgefabric/godebug*.go`：历史同步复制自 `cmd/dedup`，锁死 Go 1.27+ TLS 默认值。
 
 ```text
                              公网出口 (Edge VPS, 仅开放 :80/:443 TCP, 禁非53 UDP)
@@ -89,7 +89,7 @@
                       ┌────────────────────────────┴─────────────────────────────┐
                       │ edgelink-lan (按域名分片多节点, e.g. lan-8-12 / lan-8-6) │
                       │   ├── 路由引擎 (SIGHUP 热加载, 每流快照绑定)             │
-                      │   ├── internal/edg2 解码器 + 4 GiB LRU (UDS 热交接)      │
+                      │   ├── pkg/edg2 解码器 + 4 GiB LRU (UDS 热交接)           │
                       │   └── Shadow Sink (校验 pre_encode_sha256 + 模拟 SSE)    │
                       └──────────────────┬───────────────────────┬───────────────┘
                                          ▼                       ▼
@@ -232,8 +232,8 @@
 
 ### 7.2 推荐 Phase 0 实施拆解（供立项参考）
 
-1. **包抽离与基础护栏**：在 `anytls-go` 抽离 `internal/edg2`、`internal/webpstage`、`internal/hotreload`，保持 `cmd/dedup` 现有全部 `-race` 与原生 WebP 测试全绿；
+1. **包抽离与基础护栏**：在 `edgefabric`（历史自 `anytls-go` 抽离）沉淀公共库 `pkg/edg2`、`pkg/webpstage` 与内部包 `internal/hotreload`，保持全量 `-race` 与原生 WebP 测试全绿；
 2. **`internal/edgemux` 实现与混沌单测**：9B 帧头、两级写队列、Per-Stream Credit 流控、双向半关闭、慢消费者不死锁测试；
-3. **`cmd/edgelink` 最小闭环（含 `godebug*.go`）**：Caddy UDS `h2c` 接入、HMAC+Nonce 认证、多 Carrier 错峰连接池、P2C 调度、动态 `ROUTE_SYNC`、`EDG2_OK` 早确认、SSE 微批；
+3. **`cmd/edgefabric` 最小闭环（含 `godebug*.go`）**：Caddy UDS `h2c` 接入、HMAC+Nonce 认证、多 Carrier 错峰连接池、P2C 调度、动态 `ROUTE_SYNC`、`EDG2_OK` 早确认、SSE 微批；
 4. **无缝升级与热交接**：出口多 UDS `SIGUSR2` + 匿名管道状态移交、内网 UDS 4 GiB 缓存直传 + 即时释放；
 5. **Shadow Hook 与本地仿真套**：在 `cmd/dedup encode` 补 ~60 行只读 UDS Tee Hook（粘性采样 + `pre_encode_sha256`），配齐 Docker + 真实 Caddy + `tc netem` 一键混沌验收脚本。

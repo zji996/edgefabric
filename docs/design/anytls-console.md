@@ -1,6 +1,6 @@
 # AnyTLS Console：多 Key AnyTLS 兼容服务端与嵌入式 Web 管理控制台设计
 
-状态：架构与工程设计定稿（所有者已拍板全部核心决策），归属 **`edgefabric`** 仓库独立二进制 **`cmd/anytls-console`**，待分阶段实现。
+状态：已完成核心实施与生产共存验证（含 AnyTLS v2 0-RTT 去重能力协商、内置流式 `edg2_stream` HTTP 解码器、嵌入式 Web UI 与共存安装器），归属 **`edgefabric`** 仓库独立二进制 **`cmd/anytls-console`** 与公共包 **`pkg/anytlsconsole`**。
 
 ---
 
@@ -18,7 +18,7 @@
 1. **全维度避开 `:8443` 共存与平滑切换**：数据面默认监听 `:9443`，Web 管理面默认仅绑定 `127.0.0.1:19443`；二进制、systemd 单元、系统用户、配置与状态目录全维度独立；支持一键导入老 `/etc/anytls/server.password` 为命名 Key（如 `legacy-default`），双轨验证无误后可按需平滑切流或切回 `:8443` 下线老服务。
 2. **100% 兼容现有 AnyTLS 客户端的动态多 Key 机制**：无需修改客户端，完全兼容 Sing-box、Mihomo / Clash Meta 及 `anytls-go` 客户端；支持 0 重启 0 断连新增 Key、实时暂停/吊销并毫秒级踢断名下全部活跃会话、按 Key 实时流量统计、可选过期时间与流量配额、未命中或非 TLS 流量透明 `fallback` 隐身。
 3. **单二进制嵌入式 Web 控制台与 REST API**：使用 Go `embed.FS` 内嵌零构建依赖的单页 Web UI 与本地纯 JS 二维码生成器；具备完整的认证、会话、CSRF、限速、原子持久化与脱敏审计日志体系。
-4. **与 `edgefabric` 反向边缘数据面严格解耦**：同仓独立二进制、独立内部包，绝不污染 `cmd/edgefabric` 的合规与协议边界。
+4. **与 `edgefabric` 反向边缘数据面严格解耦**：同仓独立二进制、独立公共包 `pkg/anytlsconsole`，绝不污染 `cmd/edgefabric` 的合规与协议边界。
 
 ---
 
@@ -31,11 +31,11 @@
 | 核心定位 | 替代 FRP 的反向边缘传输与原生 EDG2 去重 | 面向个人/小团队的多 Key AnyTLS 服务端与 Web 管理面 |
 | 协议边界 | 标准 TLS 1.3 + HTTP/2 + `internal/edgemux` + `EDG2` | 标准 AnyTLS v1/v2 帧复用 + SOCKS5/UoT 转发 + 可选 `paddingScheme` |
 | 代理方向 | 严禁正向代理，仅路由白名单内网源站 | AnyTLS 客户端到目标站点的标准正向代理（含本机回环防 SSRF 护栏） |
-| 内部包归属 | `internal/{edge,lan,edgemux,edg2,edgeproto,webpstage,webpnative}` | `internal/anytls/...`（完全独立子目录） |
-| 依赖红线 | **严禁**导入任何 `internal/anytls/...` 包 | **严禁**导入 `internal/{edge,lan,edgemux,edg2,edgeproto,webpstage,webpnative}` |
-| 可选共享 | `godebug*.go`（保持 Go 原生 TLS 指纹锁定，各自独立文件） | 独立复制 `godebug*.go`；不强耦合 `internal/hotreload` |
+| 包归属 | `pkg/{edg2,webpstage}` + `internal/{edge,lan,edgemux,edgeproto,hotreload,webpnative}` | `pkg/anytlsconsole`（含 `pkg/anytlsconsole/web`） |
+| 依赖红线（严格单向隔离） | **严禁**导入 `pkg/anytlsconsole`（及其任何子包） | **严禁**导入 `internal/{edge,lan,edgemux,edgeproto,hotreload,webpnative}`；可按需复用已导出的公共基础库 `pkg/edg2`（如内置 `edg2_stream` HTTP 解码器）与 `pkg/webpstage` |
+| 可选共享 | `godebug*.go`（保持 Go 原生 TLS 指纹锁定，各自独立文件） | 独立维护 `godebug*.go`；不强耦合 `internal/hotreload` |
 
-**强制守卫措施**：在 CI 与 `go test` 中增加包依赖守卫测试（通过 `go list -f '{{.Imports}}'` 校验），确保 `cmd/edgefabric` 及其传递依赖树中永不出现 `internal/anytls`、`paddingScheme` 或 SOCKS5/UoT 代码。
+**强制守卫措施**：在 `go test`（`cmd/anytls-console/main_test.go` 中的 `TestReverseDependencyIsolation`，通过 `go list -f '{{.ImportPath}} -> {{.Imports}}'` 校验 `./cmd/edgefabric/...`、`./internal/{edge,lan,edgemux}/...` 与 `./pkg/{edg2,webpstage}/...`）及本地/CI 卫生门禁（`scripts/ci-local.sh`）中持续强制检查，确保 `cmd/edgefabric` 及其核心依赖树中永不出现 `pkg/anytlsconsole`、`paddingScheme` 或 SOCKS5/UoT 代码。
 
 ---
 
@@ -462,12 +462,12 @@ legacy:
 
 ### 6.1 零构建依赖嵌入式前端（`embed.FS`）
 
-静态资产统一置于 `internal/anytls/webui/assets/` 并通过 `//go:embed assets/*` 打入单一二进制：
+静态资产统一置于 `pkg/anytlsconsole/web/dist/` 并通过 `pkg/anytlsconsole/web/embed.go` 中的 `//go:embed all:dist` 打入单一二进制：
 
 - `index.html`：单页应用骨架，零外部 CDN 依赖；
-- `app.css`：响应式深浅色/现代暗色调仪表盘样式；
+- `style.css`：响应式深浅色/现代暗色调仪表盘样式；
 - `app.js`：原生 ES2020 模块化逻辑（Fetch 封装、自动附带 `X-CSRF-Token`、轮询刷新状态、剪贴板复制、客户端配置格式化）；
-- `qrcode.js`：纯 JS 本地 QR Code 矩阵生成器（渲染为本地 `<canvas>` 或内联 SVG），**绝不调用任何第三方在线二维码 API**，避免凭据外泄。
+- `qr.js`：纯 JS 本地 QR Code 矩阵生成器（渲染为本地 `<canvas>` 或内联 SVG），**绝不调用任何第三方在线二维码 API**，避免凭据外泄。
 
 **页面功能模块**：
 1. **登录页**：用户名/密码登录，失败提示与限速退避提示；
@@ -574,29 +574,30 @@ legacy:
 
 ```text
 cmd/anytls-console/
-├── main.go                  # CLI 入口：serve / init / reset-admin-password / import-legacy / version
+├── main.go                  # CLI 入口：serve / reset-admin / import-legacy / version
+├── serve.go                 # 子命令实现（serve / reset-admin / import-legacy）与优雅退出
 ├── godebug.go               # 与 cmd/edgefabric 独立同步，锁定 Go 原生 TLS 指纹
 ├── godebug_go125.go
-└── godebug_go126.go
+├── godebug_go126.go
+└── *_test.go                # CLI 行为与反向依赖隔离守卫测试（TestReverseDependencyIsolation）
 
-internal/anytls/
-├── protocol/                # 帧编解码、cmdWaste(0)..cmdServerSettings(10)、paddingScheme 解析与 MD5
-├── keystore/                # KeyRecord、KeyMetrics、KeySnapshot 原子快照、state.json 原子持久化
-├── session/                 # AnyTLS v1/v2 多路复用会话、SessionRegistry、毫秒级 KickByKey
-├── socks/                   # SOCKS5 地址解析、TCP/UoT v1/v2 转发、防回环 SSRF 护栏
-├── server/                  # 首字节嗅探、ReplayConn fallback、TLS 终结、多 Key 握手认证、巡检器
-├── audit/                   # JSONL 审计日志写入、字段脱敏校验、大小轮转
-├── legacy/                  # /etc/anytls/server.password 只读校验与幂等导入
-├── console/                 # REST API、PBKDF2/scrypt 认证、Session/CSRF/限速中间件、配置导出器
-└── webui/                   # embed.FS 封装与零构建前端资产（index.html / app.css / app.js / qrcode.js）
+pkg/anytlsconsole/
+├── protocol.go              # AnyTLS v1/v2 帧编解码、cmdWaste(0)..cmdServerSettings(10)、paddingScheme 与 0-RTT 去重能力协商
+├── store.go                 # KeyRecord、KeyMetrics、KeySnapshot 原子快照、状态原子持久化、审计日志与老密码幂等导入
+├── server.go                # 首字节嗅探、ReplayConn fallback、TLS 终结、多 Key 握手认证、SessionRegistry、TCP/UoT 与防 SSRF 护栏
+├── dedup_builtin.go         # 内置流式 edg2_stream HTTP 解码器（复用公共库 pkg/edg2）
+├── auth.go                  # 管理员密码哈希、Session/CSRF、登录限速与安全头中间件
+├── api.go                   # REST API（/api/v1/*）、客户端配置导出器与管理面路由
+└── web/
+    ├── embed.go             # //go:embed all:dist 嵌入式文件系统封装
+    └── dist/                # 零构建前端资产（index.html / style.css / app.js / qr.js）
 ```
 
 **CLI 子命令**：
-- `anytls-console serve -config /etc/anytls-console/config.yaml`：同时启动数据面（默认 `:9443`）与管理面（默认 `127.0.0.1:19443`）；
-- `anytls-console init -config /etc/anytls-console/config.yaml [--admin-user admin] [--password-file -]`：初始化 `state.json` 与管理员密码哈希；
-- `anytls-console reset-admin-password -state /var/lib/anytls-console/state.json`：离线重置管理员密码；
-- `anytls-console import-legacy -source /etc/anytls/server.password -state /var/lib/anytls-console/state.json [-name legacy-default]`：幂等导入老密码文件；
-- `anytls-console version`：打印版本、构建时间与 Go 工具链信息。
+- `anytls-console serve [flags]`：同时启动数据面（默认 `:9443`）与管理面（默认 `127.0.0.1:19443`）；
+- `anytls-console reset-admin [flags]`：离线初始化或重置管理员密码；
+- `anytls-console import-legacy [flags]`：幂等导入老 `/etc/anytls/server.password` 密码文件；
+- `anytls-console version`：打印版本与 Go 工具链信息。
 
 ---
 
@@ -636,20 +637,20 @@ WantedBy=multi-user.target
 
 > 注：若后续切回低端口（如 `:443`），可按需在 drop-in 中追加 `AmbientCapabilities=CAP_NET_BIND_SERVICE` 与 `CapabilityBoundingSet=CAP_NET_BIND_SERVICE`；默认 `:9443` 与 `:19443` 均为非特权端口，零特权运行。
 
-配套安装脚本将新增为独立的 `scripts/anytls/install-anytls-console.sh`（不改动现有 `install-anytls-server.sh`），支持 `--dry-run`、`--non-interactive`、`install` / `update` / `status` / `import-legacy` / `uninstall`，并独立管理防火墙规则（默认放行 `9443/tcp`，**绝不放行 `19443/tcp`**）。
+配套安装脚本已独立沉淀为 `scripts/anytls-console/install-anytls-console.sh`（配套隔离回归测试 `scripts/anytls-console/test-console-installation.sh` 与运维文档 `scripts/anytls-console/README.md`，不改动现有 `scripts/anytls/install-anytls-server.sh`），支持 `--dry-run`、`--non-interactive`、`install` / `update` / `status` / `import-legacy` / `uninstall`，并独立管理防火墙规则（默认放行 `9443/tcp`，**绝不放行 `19443/tcp`**）。
 
 ---
 
 ## 10. 分阶段实施计划与验收矩阵
 
-### 10.1 实施路线图
+### 10.1 实施路线图（已完成）
 
-| 阶段 | 交付范围 | 关键验收点 |
-|---|---|---|
-| **Phase 1：协议与动态多 Key 数据面** | `protocol`、`keystore`（内存快照）、`session`、`socks`、`server` | 完整 AnyTLS v1/v2 帧交互、TCP/UoT 转发、非 TLS 与认证失败 `fallback` 重放、毫秒级踢线、防回环 SSRF、`-race` 全绿 |
-| **Phase 2：持久化、审计与 CLI** | `keystore` 原子落盘、`audit`、`legacy`、`cmd/anytls-console` | 崩溃恢复不损坏 `state.json`、`0600` 权限、审计零明文密码、`import-legacy` 幂等导入、包依赖隔离守卫通过 |
-| **Phase 3：REST API 与嵌入式 Web UI** | `console`、`webui`（`embed.FS` + 纯 JS QR） | 登录/限速/CSRF/Cookie 安全测试、全 CRUD 与暂停踢线端到端测试、URI/Sing-box/Mihomo 导出与本地二维码渲染 |
-| **Phase 4：部署脚本与真实客户端联调** | `anytls-console.service`、`install-anytls-console.sh`、实测回归 | Sing-box / Mihomo / `anytls-go` 客户端联调通过；`:8443` 与 `:9443` 同机共存验证通过；导入 `legacy-default` 与切流回滚验证通过 |
+| 阶段 | 状态 | 交付范围 | 关键验收点 |
+|---|---|---|---|
+| **Phase 1：协议与动态多 Key 数据面** | 已完成 | `pkg/anytlsconsole/{protocol,store,server,dedup_builtin}.go` | 完整 AnyTLS v1/v2 帧交互、0-RTT 去重能力协商与内置 `edg2_stream` HTTP 解码器、TCP/UoT 转发、非 TLS 与认证失败 `fallback` 重放、毫秒级踢线、防回环 SSRF、`-race` 全绿 |
+| **Phase 2：持久化、审计与 CLI** | 已完成 | `pkg/anytlsconsole/store.go`、`cmd/anytls-console` | 崩溃恢复不损坏 `state.json`、`0600` 权限、审计零明文密码、`import-legacy` 幂等导入、反向依赖隔离守卫（`TestReverseDependencyIsolation`）通过 |
+| **Phase 3：REST API 与嵌入式 Web UI** | 已完成 | `pkg/anytlsconsole/{auth,api}.go`、`pkg/anytlsconsole/web`（`embed.FS` + 纯 JS QR） | 登录/限速/CSRF/Cookie 安全测试、全 CRUD 与暂停踢线端到端测试、URI/Sing-box/Mihomo 导出与本地二维码渲染 |
+| **Phase 4：部署脚本与真实客户端联调** | 已完成 | `anytls-console.service`、`scripts/anytls-console/install-anytls-console.sh`、实测回归 | Sing-box / Mihomo / `anytls-go` 客户端联调通过；`:8443` 与 `:9443` 同机共存验证通过；导入 `legacy-default` 与切流回滚验证通过 |
 
 ### 10.2 核心验收测试矩阵
 
@@ -666,4 +667,4 @@ WantedBy=multi-user.target
    - 缺失或错误 `X-CSRF-Token`、跨站 `Origin` 的写请求一律返回 `403`；
    - 连续错误密码登录触发 IP 限速返回 `429`；
    - 扫描全部测试生成的 `audit.jsonl` 与日志输出，确认零明文密码泄露；
-   - `go vet ./... && go test -race -count=1 ./...` 全量通过，且 `cmd/edgefabric` 依赖树中不包含 `internal/anytls`。
+   - `go vet ./... && go test -race -count=1 ./...` 全量通过，且 `cmd/edgefabric` 依赖树中不包含 `pkg/anytlsconsole`。

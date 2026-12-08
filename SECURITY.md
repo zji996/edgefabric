@@ -49,7 +49,7 @@ For AnyTLS deployments, use `install-anytls-server.sh rotate-password` to atomic
 
 This repository contains two clearly separated component groups with distinct security and architectural boundaries:
 
-### EdgeFabric Reverse Edge Data Plane (`cmd/edgefabric` + `internal/{edge,lan,edgemux,edg2}`)
+### EdgeFabric Reverse Edge Data Plane (`cmd/edgefabric` + `pkg/{edg2,webpstage}` + `internal/{edge,lan,edgemux,edgeproto}`)
 
 `edgefabric` is strictly a **reverse edge transport and native deduplication data plane** for self-hosted origin services:
 
