@@ -124,13 +124,10 @@ sudo bash scripts/anytls-console/install-anytls-console.sh install \
 ### 3. 本地 Docker 弱网混沌实验台与全仓验证
 
 ```bash
-# 静态检查与竞态测试
-go vet ./...
-go test -race -count=1 ./...
-
-# AnyTLS 安装脚本隔离回归测试
-bash -n scripts/anytls/*.sh
-bash scripts/anytls/test-installation.sh
+# 统一本地全量 CI 门禁（等价于 GitHub Actions 全套测试 + 安装脚本 + 脱敏护栏）
+bash scripts/ci-local.sh
+# 可选：安装本地 pre-push 钩子（推送前自动执行 --quick 校验）
+bash scripts/ci-local.sh --install-hook
 
 # 本地 5 容器 + tc netem 弱网混沌验收（~25-40s）
 bash scripts/chaos/run-chaos.sh --quick
