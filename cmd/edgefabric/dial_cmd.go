@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -302,55 +303,85 @@ func (c *dialClient) CloseIdleConnections() {
 }
 
 // openStream establishes a full-duplex HTTP/2 Named TCP Dial stream.
-// The caller owns closing both the returned PipeWriter and ReadCloser.
-func (c *dialClient) openStream(ctx context.Context) (*io.PipeWriter, io.ReadCloser, error) {
+// The caller owns closing both the returned PipeWriter and ReadCloser and invoking cancel.
+func (c *dialClient) openStream(ctx context.Context) (*io.PipeWriter, io.ReadCloser, context.CancelFunc, error) {
 	secret := c.keys.Current()
 	if len(secret) == 0 {
-		return nil, nil, errors.New("dial keyring has no active key")
+		return nil, nil, nil, errors.New("dial keyring has no active key")
 	}
 
+	streamCtx, streamCancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.URL, pr)
+	req, err := http.NewRequestWithContext(streamCtx, http.MethodPost, c.cfg.URL, pr)
 	if err != nil {
+		streamCancel()
 		_ = pw.Close()
 		_ = pr.Close()
-		return nil, nil, fmt.Errorf("build dial request: %w", err)
+		return nil, nil, nil, fmt.Errorf("build dial request: %w", err)
 	}
 	req.ContentLength = -1
 	req.Header.Set("Content-Type", "application/octet-stream")
 
 	if err := edgeproto.SignDialRequest(req, c.cfg.ClientID, c.cfg.Target, secret, time.Now()); err != nil {
+		streamCancel()
 		_ = pw.Close()
 		_ = pr.Close()
-		return nil, nil, fmt.Errorf("sign dial request: %w", err)
+		return nil, nil, nil, fmt.Errorf("sign dial request: %w", err)
+	}
+
+	// Go's Transport.ResponseHeaderTimeout does not fire while a streaming
+	// request body (io.Pipe) remains open; enforce ConnectTimeout explicitly
+	// until response headers arrive, then disarm for unlimited SSH lifetimes.
+	var hsTimer *time.Timer
+	var timedOut atomic.Bool
+	if c.cfg.ConnectTimeout > 0 {
+		hsTimer = time.AfterFunc(c.cfg.ConnectTimeout, func() {
+			timedOut.Store(true)
+			streamCancel()
+			_ = pw.Close()
+		})
 	}
 
 	resp, err := c.httpCli.Do(req)
+	if hsTimer != nil {
+		hsTimer.Stop()
+	}
 	if err != nil {
+		streamCancel()
 		_ = pw.Close()
 		_ = pr.Close()
-		return nil, nil, fmt.Errorf("dial %s: %w", c.cfg.ParsedURL.Host, err)
+		if timedOut.Load() {
+			return nil, nil, nil, fmt.Errorf("dial %s: connect timeout (%s)", c.cfg.ParsedURL.Host, c.cfg.ConnectTimeout)
+		}
+		return nil, nil, nil, fmt.Errorf("dial %s: %w", c.cfg.ParsedURL.Host, err)
+	}
+	if timedOut.Load() {
+		streamCancel()
+		_ = pw.Close()
+		_ = resp.Body.Close()
+		return nil, nil, nil, fmt.Errorf("dial %s: connect timeout (%s)", c.cfg.ParsedURL.Host, c.cfg.ConnectTimeout)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		// Close request body first so HTTP/2 reverse proxies (e.g. Caddy) can finish the error stream.
 		_ = pw.Close()
 		msg := readDialErrorSnippet(resp.Body, maxDialErrBodyBytes, 500*time.Millisecond)
+		streamCancel()
 		if resp.StatusCode == http.StatusTooManyRequests {
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 				if msg != "" {
-					return nil, nil, fmt.Errorf("dial rejected: HTTP %d (Retry-After=%s): %s", resp.StatusCode, ra, msg)
+					return nil, nil, nil, fmt.Errorf("dial rejected: HTTP %d (Retry-After=%s): %s", resp.StatusCode, ra, msg)
 				}
-				return nil, nil, fmt.Errorf("dial rejected: HTTP %d (Retry-After=%s)", resp.StatusCode, ra)
+				return nil, nil, nil, fmt.Errorf("dial rejected: HTTP %d (Retry-After=%s)", resp.StatusCode, ra)
 			}
 		}
 		if msg != "" {
-			return nil, nil, fmt.Errorf("dial rejected: HTTP %d: %s", resp.StatusCode, msg)
+			return nil, nil, nil, fmt.Errorf("dial rejected: HTTP %d: %s", resp.StatusCode, msg)
 		}
-		return nil, nil, fmt.Errorf("dial rejected: HTTP %d", resp.StatusCode)
+		return nil, nil, nil, fmt.Errorf("dial rejected: HTTP %d", resp.StatusCode)
 	}
 
-	return pw, resp.Body, nil
+	return pw, resp.Body, streamCancel, nil
 }
 
 func readDialErrorSnippet(rc io.ReadCloser, maxBytes int, timeout time.Duration) string {
@@ -380,10 +411,11 @@ func readDialErrorSnippet(rc io.ReadCloser, maxBytes int, timeout time.Duration)
 
 // runStdio bridges stdin/stdout over a single HTTP/2 dial stream (SSH ProxyCommand mode).
 func (c *dialClient) runStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
-	pw, respBody, err := c.openStream(ctx)
+	pw, respBody, streamCancel, err := c.openStream(ctx)
 	if err != nil {
 		return err
 	}
+	defer streamCancel()
 	defer respBody.Close()
 
 	// Forward stdin -> pw in a background goroutine.
@@ -452,12 +484,24 @@ func (c *dialClient) runListen(ctx context.Context, ln net.Listener) error {
 func (c *dialClient) handleLocalConn(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 
-	pw, respBody, err := c.openStream(ctx)
+	pw, respBody, streamCancel, err := c.openStream(ctx)
 	if err != nil {
 		c.logger.Warn("dial stream open failed", "remote", conn.RemoteAddr().String(), "target", c.cfg.Target, "err", err)
 		return
 	}
+	defer streamCancel()
 	defer respBody.Close()
+
+	connDone := make(chan struct{})
+	defer close(connDone)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = pw.Close()
+			_ = conn.Close()
+		case <-connDone:
+		}
+	}()
 
 	upDone := make(chan struct{})
 	go func() {
