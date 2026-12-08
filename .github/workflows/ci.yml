@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go-test:
+    name: Go Vet, Test & Build (${{ matrix.go-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.25", "1.26"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go ${{ matrix.go-version }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: true
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test (-race)
+        run: go test -race -count=1 ./...
+
+      - name: Build edgefabric (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build -trimpath -o /tmp/edgefabric ./cmd/edgefabric
+
+      - name: Build anytls-console (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build -trimpath -o /tmp/anytls-console ./cmd/anytls-console
+
+  anytls-scripts:
+    name: AnyTLS Installer Script Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Shell syntax check
+        run: bash -n scripts/anytls/*.sh scripts/anytls-console/*.sh
+
+      - name: Run isolated installation regression tests
+        run: bash scripts/anytls/test-installation.sh
+
+      - name: Run isolated anytls-console installation regression tests
+        run: bash scripts/anytls-console/test-console-installation.sh
+
+  hygiene:
+    name: Repository Hygiene Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check for private LAN IPs in code and configs
+        run: |
+          if git grep -nE '(192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+)' -- cmd/ pkg/ internal/ configs/; then
+            echo "ERROR: private LAN IP detected in cmd/, pkg/, internal/, or configs/" >&2
+            exit 1
+          fi
+
+      - name: Check for real LAN host IPs across tracked files
+        run: |
+          if git grep -nE '192\.168\.8\.[0-9]+'; then
+            echo "ERROR: real LAN host IP (192.168.8.x) detected in tracked files" >&2
+            exit 1
+          fi
+
+      - name: Check no paddingScheme code in core edgefabric packages
+        run: |
+          matches="$(git grep -nEi 'paddingScheme' -- cmd/edgefabric/ pkg/edg2/ internal/edgemux/ internal/edge/ internal/lan/ internal/edgeproto/ configs/ | grep -Ev '^[^:]+:[0-9]+:[[:space:]]*//' || true)"
+          if [[ -n "$matches" ]]; then
+            echo "ERROR: paddingScheme reference detected in core edgefabric packages:" >&2
+            printf '%s\n' "$matches" >&2
+            exit 1
+          fi

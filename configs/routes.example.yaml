@@ -1,0 +1,42 @@
+# EdgeFabric Declarative Per-Host Routing Policy (`routes.yaml`)
+# Hot-reloaded atomically on SIGHUP (or POST /reload on lan-admin.sock).
+
+routes:
+  # Multi-turn LLM API: EDG2 streaming chunk dedup + inline WebP + strict guardrail.
+  - host: "api.example.com"
+    upstream: "http://127.0.0.1:8080"
+    dedup: "edg2"
+    images: "webp"
+    images_wait: "500ms"
+    max_body_mib: 256
+    sse_coalesce_ms: 3
+    recv_window_kib: 512
+    strict_dedup: true
+    on_dedup_bypass: "reject_503"
+    max_plain_bypass_kib: 0
+    max_zstd_bypass_mib: 8
+    allow_upgrade: false
+    egress_tags: ["primary", "strict-dedup"]
+    # Optional fallback when all Carriers are temporarily offline.
+    fallback_upstream: "http://127.0.0.1:18080"
+    canary_pct: 100
+
+  # Low-dedup or bulk API pinned exclusively to "hk" / "bulk-ok" egresses.
+  - host: "bulk.example.com"
+    upstream: "http://127.0.0.1:8081"
+    dedup: "zstd"
+    images: "off"
+    sse_coalesce_ms: 0
+    egress_tags: ["hk"]
+    canary_pct: 100
+
+  # WebSocket / binary uploads: explicitly opted into Upgrade and pinned by egress name.
+  - host: "ws.example.com"
+    upstream: "http://127.0.0.1:8082"
+    dedup: "off"
+    images: "off"
+    max_body_mib: 64
+    sse_coalesce_ms: 0
+    allow_upgrade: true
+    egresses: ["egress-b"]
+    canary_pct: 100

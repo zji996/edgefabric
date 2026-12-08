@@ -1,0 +1,39 @@
+# EdgeFabric Egress Caddyfile Example (Caddy v2.11+)
+#
+# Enforces the 4 mandatory reverse-edge transport invariants:
+#   1. protocols h1 h2         — disable HTTP/3 / QUIC / UDP completely
+#   2. grace_period 10m        — allow long-lived Carrier & SSE streams to drain
+#   3. transport http h2c      — full-duplex HTTP/2 cleartext to edgefabric tunnel.sock
+#   4. flush_interval -1 + request_buffers 0 + response_buffers 0 — zero buffering
+#
+# Replace example.com / egress-a.example.com with your public egress domain.
+
+{
+	grace_period 10m
+	servers {
+		protocols h1 h2
+	}
+}
+
+egress-a.example.com, api.example.com, chat.example.com, ws.example.com {
+	# Carrier tunnel endpoint (HMAC-SHA256 authenticated; unsigned probes get 404).
+	handle /api/v1/_sync/carrier {
+		reverse_proxy unix///run/edgefabric/tunnel.sock {
+			transport http {
+				versions h2c
+			}
+			flush_interval -1
+			request_buffers 0
+			response_buffers 0
+		}
+	}
+
+	# Business traffic (LLM API / SSE / WebSocket / Readiness probe).
+	handle {
+		reverse_proxy unix///run/edgefabric/front.sock {
+			flush_interval -1
+			request_buffers 0
+			response_buffers 0
+		}
+	}
+}

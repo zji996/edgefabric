@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AnyTLS Console</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Reusable 16px SVG icon templates (cloned by app.js without createElementNS) -->
+  <div id="icon-templates" hidden aria-hidden="true">
+    <svg data-icon="qr" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h3M20 20h.01"/></svg>
+    <svg data-icon="edit" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+    <svg data-icon="rotate" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+    <svg data-icon="pause" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+    <svg data-icon="play" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+    <svg data-icon="ban" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+    <svg data-icon="trash" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+    <svg data-icon="copy" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    <svg data-icon="check" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+    <svg data-icon="unplug" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+    <svg data-icon="sun" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+    <svg data-icon="moon" class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+  </div>
+
+  <!-- Login View -->
+  <main id="login-view" class="login-page hidden">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v6c0 5 3.5 7.5 8 8 4.5-.5 8-3 8-8V7l-8-4Z"/><path d="M9.5 12.5 11.2 14l3.5-3.8"/></svg>
+        </div>
+        <h1 class="login-title">AnyTLS</h1>
+      </div>
+
+      <form id="login-form" class="stack-sm">
+        <div class="field">
+          <label for="login-password" data-i18n="adminPassword">管理员密码</label>
+          <input id="login-password" type="password" autocomplete="current-password" required placeholder="••••••••••••">
+        </div>
+        <div id="login-error" class="alert-inline hidden" role="alert"></div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-block" data-i18n="signIn">登录</button>
+      </form>
+
+      <div class="login-footer">
+        <button type="button" id="login-lang-btn" class="icon-btn icon-btn-text" title="Language">EN</button>
+        <button type="button" id="login-theme-btn" class="icon-btn" aria-label="Toggle Theme"></button>
+      </div>
+    </div>
+  </main>
+
+  <!-- Main Console View -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-left">
+          <div class="brand-cluster">
+            <div class="brand-mark brand-mark-sm" aria-hidden="true">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v6c0 5 3.5 7.5 8 8 4.5-.5 8-3 8-8V7l-8-4Z"/><path d="M9.5 12.5 11.2 14l3.5-3.8"/></svg>
+            </div>
+            <span class="brand-name">AnyTLS</span>
+            <span id="version-badge" class="ver-pill mono">v0</span>
+          </div>
+
+          <nav id="main-tabs" class="seg-nav" role="tablist" aria-label="Primary">
+            <button type="button" class="seg-tab active" data-tab="keys" role="tab" aria-selected="true">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+              <span data-i18n="tabKeys">Keys</span>
+            </button>
+            <button type="button" class="seg-tab" data-tab="connections" role="tab" aria-selected="false">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+              <span data-i18n="tabConns">连接</span>
+              <span id="tab-conns-count" class="tab-count mono hidden">0</span>
+            </button>
+            <button type="button" class="seg-tab" data-tab="audit" role="tab" aria-selected="false">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              <span data-i18n="tabAudit">审计</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="topbar-right">
+          <div class="capsule-wrap">
+            <button type="button" id="status-capsule" class="status-capsule" aria-expanded="false" aria-controls="deploy-popover">
+              <span id="capsule-dot" class="dot dot-running"></span>
+              <span id="capsule-port" class="mono">:9443</span>
+              <span id="capsule-coexist" class="coexist-chip hidden" data-i18n="coexistShort">:8443 共存</span>
+            </button>
+
+            <!-- Deploy / Migration Quick-Ref Popover -->
+            <div id="deploy-popover" class="popover hidden" role="dialog" aria-label="Deploy Quick Reference">
+              <div class="popover-head">
+                <span class="popover-title" data-i18n="deployTitle">节点速查</span>
+                <span id="pop-tls-badge" class="micro-badge">TLS</span>
+              </div>
+              <div class="popover-kv">
+                <div class="kv-row"><span class="kv-k" data-i18n="popListen">监听</span><span id="pop-listen" class="mono">-</span></div>
+                <div class="kv-row"><span class="kv-k" data-i18n="popConsole">控制台</span><span id="pop-console" class="mono">-</span></div>
+                <div class="kv-row"><span class="kv-k" data-i18n="popMem">内存</span><span id="pop-mem" class="mono">-</span></div>
+              </div>
+              <div id="pop-coexist-note" class="popover-note hidden" data-i18n="coexistNote">检测到 :8443 共存，可点击「导入 :8443」平滑迁移。</div>
+              <div class="popover-snippet">
+                <div class="snippet-head">
+                  <span data-i18n="sshTunnel">SSH 隧道</span>
+                  <button type="button" id="copy-ssh-btn" class="mini-copy-btn" data-i18n="copy">复制</button>
+                </div>
+                <pre id="pop-ssh-cmd" class="snippet-code mono"></pre>
+              </div>
+              <div class="popover-snippet">
+                <div class="snippet-head">
+                  <span data-i18n="caddyProxy">Caddy 反代</span>
+                  <button type="button" id="copy-caddy-btn" class="mini-copy-btn" data-i18n="copy">复制</button>
+                </div>
+                <pre id="pop-caddy-cmd" class="snippet-code mono"></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="icon-group">
+            <button type="button" id="refresh-btn" class="icon-btn" data-i18n-title="refresh" title="刷新">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+            <button type="button" id="password-btn" class="icon-btn" data-i18n-title="changePwd" title="修改密码">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </button>
+            <button type="button" id="lang-btn" class="icon-btn icon-btn-text" title="Language">EN</button>
+            <button type="button" id="theme-btn" class="icon-btn" data-i18n-title="toggleTheme" title="主题"></button>
+            <button type="button" id="logout-btn" class="icon-btn icon-btn-danger" data-i18n-title="logout" title="退出">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Slim 4-Column Hairline Metrics Strip -->
+      <section class="metrics-strip" aria-label="Overview">
+        <div class="metric-cell">
+          <div class="metric-top">
+            <span class="metric-label" data-i18n="mListener">监听</span>
+            <span id="m-tls-badge" class="micro-badge">Self-signed</span>
+          </div>
+          <div class="metric-main">
+            <span id="m-status-dot" class="dot dot-running"></span>
+            <span id="m-listen-addr" class="metric-val mono">-</span>
+            <span id="m-uptime" class="metric-sub mono">-</span>
+          </div>
+        </div>
+
+        <div class="metric-cell">
+          <div class="metric-top">
+            <span class="metric-label" data-i18n="mKeys">活跃 Key</span>
+          </div>
+          <div class="metric-main">
+            <span id="m-keys-active" class="metric-val mono">0</span>
+            <span id="m-keys-total" class="metric-sub mono">/ 0</span>
+          </div>
+        </div>
+
+        <div class="metric-cell">
+          <div class="metric-top">
+            <span class="metric-label" data-i18n="mConns">连接 · 速率</span>
+          </div>
+          <div class="metric-main">
+            <span id="m-conns-val" class="metric-val mono">0</span>
+            <span id="m-rate-val" class="metric-sub mono">—</span>
+          </div>
+        </div>
+
+        <div class="metric-cell">
+          <div class="metric-top">
+            <span class="metric-label" data-i18n="mTraffic">累计流量</span>
+            <span id="m-probe-meta" class="metric-micro mono"></span>
+          </div>
+          <div class="metric-main">
+            <span id="m-traffic-up" class="metric-val metric-val-sm mono">↑ 0 B</span>
+            <span class="metric-sep">·</span>
+            <span id="m-traffic-down" class="metric-val metric-val-sm mono">↓ 0 B</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 1: Keys Panel -->
+      <section id="panel-keys" class="workspace-panel">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <div class="search-wrap">
+              <svg class="ic search-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="key-search" type="search" class="search-input" data-i18n-placeholder="searchPlaceholder" placeholder="搜索...">
+              <kbd class="kbd-hint">/</kbd>
+            </div>
+            <div id="status-filters" class="seg-filter" role="tablist">
+              <button type="button" class="filter-pill active" data-filter="all" data-i18n="filterAll">全部</button>
+              <button type="button" class="filter-pill" data-filter="active" data-i18n="filterActive">Active</button>
+              <button type="button" class="filter-pill" data-filter="disabled" data-i18n="filterDisabled">Disabled</button>
+              <button type="button" class="filter-pill" data-filter="revoked" data-i18n="filterRevoked">Revoked</button>
+            </div>
+          </div>
+
+          <div class="toolbar-right">
+            <button type="button" id="import-legacy-btn" class="btn btn-secondary btn-sm">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span data-i18n="importLegacy">导入 :8443</span>
+            </button>
+            <button type="button" id="create-key-btn" class="btn btn-primary btn-sm">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span data-i18n="addKey">新增 Key</span>
+              <kbd class="kbd-hint kbd-on-primary">N</kbd>
+            </button>
+          </div>
+        </div>
+
+        <!-- Desktop Table -->
+        <div class="surface-box keys-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="colKeyName">名称</th>
+                <th data-i18n="colStatus">状态</th>
+                <th data-i18n="colConnRate">连接 / 速率</th>
+                <th data-i18n="colQuota">用量 / 配额</th>
+                <th data-i18n="colExpirySeen">到期 / 活跃</th>
+                <th class="col-right" data-i18n="colActions">操作</th>
+              </tr>
+            </thead>
+            <tbody id="keys-tbody"></tbody>
+          </table>
+        </div>
+
+        <!-- Mobile Cards -->
+        <div id="keys-cards" class="keys-cards-wrap"></div>
+      </section>
+
+      <!-- Tab 2: Live Connections Panel -->
+      <section id="panel-connections" class="workspace-panel hidden">
+        <div class="surface-box">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="colConnKey">Key</th>
+                <th data-i18n="colClientIP">客户端 IP</th>
+                <th data-i18n="colConnected">已连接</th>
+                <th data-i18n="colTraffic">↑ / ↓ 流量</th>
+                <th class="col-right" data-i18n="colActions">操作</th>
+              </tr>
+            </thead>
+            <tbody id="conns-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Tab 3: Audit Log Panel -->
+      <section id="panel-audit" class="workspace-panel hidden">
+        <div class="surface-box">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="colTime">时间</th>
+                <th data-i18n="colAction">操作</th>
+                <th data-i18n="colTarget">目标</th>
+                <th data-i18n="colDetail">详情</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Create / Edit Key Modal -->
+  <div id="key-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="key-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="key-modal-title" data-i18n="createKeyTitle">新增 Key</h3>
+        <button type="button" class="icon-btn" data-close-modal="key-modal" aria-label="Close">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="key-form" class="modal-body">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="key-name" data-i18n="fieldName">名称 *</label>
+            <input id="key-name" type="text" required maxlength="100" data-i18n-placeholder="fieldNamePh" placeholder="iphone-alice">
+          </div>
+          <div class="field">
+            <label for="key-note" data-i18n="fieldNote">备注</label>
+            <input id="key-note" type="text" maxlength="200" data-i18n-placeholder="fieldNotePh" placeholder="可选">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="key-expiry" data-i18n="fieldExpiry">有效期</label>
+            <select id="key-expiry">
+              <option value="keep" class="edit-only hidden" data-i18n="expKeep">保持不变</option>
+              <option value="0" data-i18n="expNever">永不过期</option>
+              <option value="24" data-i18n="exp24h">24h</option>
+              <option value="168" data-i18n="exp7d">7d</option>
+              <option value="720" data-i18n="exp30d">30d</option>
+              <option value="custom" data-i18n="expCustom">自定义</option>
+            </select>
+          </div>
+          <div id="custom-hours-field" class="field hidden">
+            <label for="key-custom-hours" data-i18n="fieldCustomHours">小时数</label>
+            <input id="key-custom-hours" type="number" min="1" step="1" placeholder="48">
+          </div>
+          <div class="field">
+            <label for="key-quota" data-i18n="fieldQuota">配额 (GiB)</label>
+            <input id="key-quota" type="number" min="0" step="0.5" placeholder="0 = 不限">
+          </div>
+          <div class="field">
+            <label for="key-max-conns" data-i18n="fieldMaxConns">最大并发</label>
+            <input id="key-max-conns" type="number" min="0" step="1" placeholder="0 = 不限">
+          </div>
+        </div>
+
+        <div id="key-secret-field" class="field">
+          <label for="key-secret" data-i18n="fieldSecret">自定义密码</label>
+          <input id="key-secret" type="text" autocomplete="off" data-i18n-placeholder="fieldSecretPh" placeholder="留空自动生成">
+        </div>
+
+        <label id="key-reset-traffic-wrap" class="check-row hidden">
+          <input id="key-reset-traffic" type="checkbox">
+          <span data-i18n="resetTraffic">清零流量计数</span>
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-modal="key-modal" data-i18n="cancel">取消</button>
+          <button type="submit" id="key-submit" class="btn btn-primary btn-sm" data-i18n="create">创建</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Export / QR Modal -->
+  <div id="export-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h3 id="export-modal-title">Export</h3>
+          <span id="export-key-id" class="micro-badge mono"></span>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="export-modal" aria-label="Close">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="export-grid">
+          <div class="export-direct-card">
+            <div class="export-direct-head">
+              <span class="export-section-title" data-i18n="scanAndLink">扫码 &amp; 直连链接</span>
+              <span class="qr-badge" data-i18n="localQr">本地二维码</span>
+            </div>
+            <div id="export-qr-box" class="qr-card" aria-label="QR Code"></div>
+            <div class="uri-bar">
+              <code id="export-uri-text" class="uri-text mono" tabindex="0"></code>
+              <button type="button" id="export-uri-copy-btn" class="icon-btn icon-btn-sm icon-btn-primary uri-copy-btn" data-i18n-title="tipCopyUri" title="复制 anytls:// 链接" aria-label="Copy anytls:// link">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="export-config-panel">
+            <div class="export-config-head">
+              <span class="export-section-title" data-i18n="clientConfig">客户端配置</span>
+            </div>
+            <div class="override-bar">
+              <div class="override-field">
+                <label for="export-host">Host</label>
+                <input id="export-host" type="text" class="mono" placeholder="auto">
+              </div>
+              <div class="override-field">
+                <label for="export-sni">SNI</label>
+                <input id="export-sni" type="text" class="mono" placeholder="auto">
+              </div>
+            </div>
+            <div class="seg-tabs" role="tablist">
+              <button type="button" class="tab-btn active" data-export-tab="singbox">Sing-box</button>
+              <button type="button" class="tab-btn" data-export-tab="mihomo">Mihomo</button>
+              <button type="button" class="tab-btn" data-export-tab="shadowrocket">Shadowrocket</button>
+              <button type="button" class="tab-btn" data-export-tab="v2rayn">V2rayN</button>
+            </div>
+            <pre id="export-code" class="code-box mono"></pre>
+            <div class="export-actions">
+              <button type="button" id="export-copy-btn" class="btn btn-primary btn-sm">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span data-i18n="copyConfig">复制配置</span>
+              </button>
+              <button type="button" id="export-download-btn" class="btn btn-secondary btn-sm">
+                <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span data-i18n="download">下载文件</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Change Admin Password Modal -->
+  <div id="password-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="password-modal-title" data-i18n="changePwd">修改管理员密码</h3>
+        <button type="button" class="icon-btn" data-close-modal="password-modal" aria-label="Close">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <form id="password-form" class="modal-body">
+        <div class="field">
+          <label for="pwd-current" data-i18n="pwdCurrent">当前密码</label>
+          <input id="pwd-current" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="field">
+          <label for="pwd-new" data-i18n="pwdNew">新密码（≥12 位）</label>
+          <input id="pwd-new" type="password" autocomplete="new-password" minlength="12" required>
+        </div>
+        <div class="field">
+          <label for="pwd-confirm" data-i18n="pwdConfirm">确认新密码</label>
+          <input id="pwd-confirm" type="password" autocomplete="new-password" minlength="12" required>
+        </div>
+        <div id="pwd-error" class="alert-inline hidden" role="alert"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-modal="password-modal" data-i18n="cancel">取消</button>
+          <button type="submit" id="pwd-submit" class="btn btn-primary btn-sm" data-i18n="save">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3 id="confirm-modal-title">确认</h3>
+        <button type="button" class="icon-btn" data-close-modal="confirm-modal" aria-label="Close">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-modal-body" class="confirm-body"></p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-modal="confirm-modal" data-i18n="cancel">取消</button>
+          <button type="button" id="confirm-modal-ok" class="btn btn-danger btn-sm" data-i18n="confirm">确认</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/qr.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

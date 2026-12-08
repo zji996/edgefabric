@@ -1,0 +1,21 @@
+# Binaries & build outputs
+/edgefabric
+/bin/
+*.exe
+*.out
+*.test
+*.prof
+
+# Local runtime & secrets
+.env
+*.key
+*.pem
+*.crt
+.local/
+.delegate/
+.rway/
+/tmp/
+
+# OS / editor
+.DS_Store
+*.swp

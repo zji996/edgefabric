@@ -1,0 +1,12 @@
+# EdgeFabric HMAC-SHA256 Carrier Keyring (MUST be chmod 0600 in production)
+#
+# Generate a real 32-byte hex secret with:
+#   openssl rand -hex 32
+#
+# Zero-downtime key rotation:
+#   1. Add `next: <new-secret>` on Edge and send SIGHUP.
+#   2. Update `current: <new-secret>` on LAN and send SIGHUP.
+#   3. Promote `next` -> `current` on Edge, remove `next`, and send SIGHUP.
+
+current: "REPLACE_WITH_32_BYTE_HEX_SECRET"
+# next: "REPLACE_WITH_NEXT_32_BYTE_HEX_SECRET"

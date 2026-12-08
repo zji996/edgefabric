@@ -1,0 +1,41 @@
+# EdgeFabric LAN Node (`edgefabric lan -config /etc/edgefabric/lan.yaml`)
+# Dual-egress active-active load balancing + automatic failover configuration.
+# Both egresses share the same local EDG2 DecoderState chunk/recipe LRU cache.
+
+node_id: "lan-node-01"
+routes: "/etc/edgefabric/routes.yaml"
+
+# Default HMAC-SHA256 keyring (mode 0600); individual egresses may override key_file.
+key_file: "/etc/edgefabric/keys.yaml"
+
+# Local admin UDS (/healthz, /stats, POST /reload, POST /drain).
+admin_sock: "/run/edgefabric/lan-admin.sock"
+
+# L3b SO_PEERCRED UDS listener for zero-disk 4 GiB LRU cache handoff.
+handoff_sock: "/run/edgefabric/lan-handoff.sock"
+
+# EDG2 decoder LRU cache & memory guardrails.
+cache_mib: 512
+recipe_mib: 64
+inflight_mib: 128
+mem_limit_mib: 1024
+oom_score_adj: 200
+drain_timeout: "10m"
+
+# Dual public egresses (SIGHUP reloads both routes.yaml and egresses list).
+egresses:
+  - name: "egress-a"
+    tunnel_url: "https://egress-a.example.com:443/api/v1/_sync/carrier"
+    carriers: 4
+    # Egress labels matched against Route.egress_tags (dual-side enforced on
+    # both ROUTE_SYNC and LAN data-plane admission).
+    tags: ["primary", "strict-dedup"]
+    # Optional host allowlist; omit to sync all matching routes from routes.yaml.
+    # hosts: ["api.example.com", "chat.example.com"]
+
+  - name: "egress-b"
+    tunnel_url: "https://egress-b.example.com:443/api/v1/_sync/carrier"
+    carriers: 4
+    tags: ["hk", "bulk-ok"]
+    # Per-egress key override if desired:
+    # key_file: "/etc/edgefabric/keys-b.yaml"

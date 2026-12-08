@@ -1,0 +1,20 @@
+Wide minimalist GitHub open-source repository README hero banner for the EdgeFabric systems software project (landscape 2.5:1 aspect ratio).
+
+STYLE: Clean modern developer-infrastructure brand banner (Linear, Tailscale, Cloudflare, Caddy design language). Solid deep obsidian-slate opaque background (#0A101D) with ultra-subtle architectural grid lines (#162033 at very low contrast) fading gently toward the edges. Flat crisp finish, no bloom, no haze, no neon glow, no lens flares, no 3D clutter.
+
+LAYOUT:
+- Left third (horizontally centered at ~24% width, vertically centered): Place the exact dark-slate squircle icon with the white-and-cyan interwoven hexagonal ribbon mark from edgefabric-logo.png (image 1), rendered cleanly with crisp edges and generous whitespace around it.
+- Right two-thirds (left-aligned starting at ~42% width, vertically centered):
+  - Top primary wordmark in bold geometric sans-serif (Inter / Geist style), crisp pure white (#F8FAFC), never ghosted or doubled: "EdgeFabric"
+  - Directly below in medium-weight clean sans-serif, cool slate-silver (#94A3B8): "Zero-FRP Reverse Edge Transport & Streaming Deduplication"
+  - Directly below, three minimal horizontal pill badges in a single tidy row (dark slate fill #111B2E, 1px border #1E293B, crisp cyan-tinted text #38BDF8): "TLS 1.3 · HTTP/2"   "O(1) EDG2 + WebP"   "Zero-Downtime Reload"
+
+TEXT RULES: Display ONLY these exact strings, spelled verbatim:
+- "EdgeFabric" (spelled E-d-g-e-F-a-b-r-i-c)
+- "Zero-FRP Reverse Edge Transport & Streaming Deduplication"
+- "TLS 1.3 · HTTP/2"
+- "O(1) EDG2 + WebP"
+- "Zero-Downtime Reload"
+No other words, numbers, URLs, logos, or pseudo-text anywhere.
+
+AVOID: Extra icons, server racks, globes, circuit traces, purple neon, drop-shadow blur halos, overlapping text, busy backgrounds.

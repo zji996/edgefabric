@@ -1,0 +1,11 @@
+Minimalist modern macOS and systems-software app icon mark for an open-source edge networking and deduplication data-plane project.
+
+STYLE: Ultra-clean precision flat-geometric vector icon with subtle architectural depth (Linear, Raycast, Tailscale, Cloudflare design language). Centered on a solid deep midnight-slate background (#0B1220) with a subtle satin rounded-square app tile (#0F172A with a crisp 1px inner edge highlight #1E293B). No bloom, no haze, no neon glow, no lens flare, no gradients that look muddy.
+
+COMPOSITION: A single centered, bold, iconic geometric emblem occupying ~58% of the canvas with generous clean margins on all four sides (so it survives both squircle and circular avatar crops). The emblem consists of three crisp, precision-angled interwoven architectural ribbons forming a tight, symmetrical isometric-free hexagonal/diamond fabric weave — two cool titanium-white ribbons (#F8FAFC and #CBD5E1) and one vivid ocean-cyan accent ribbon (#0EA5E9 to #22D3EE) cleanly interlocking over and under each other with razor-sharp negative-space gaps between crossings, evoking both a resilient network fabric and compact content-deduplicated folding.
+
+LIGHTING & FINISH: Crisp matte-satin architectural edges with subtle directional top-left sheen only on the ribbon facets, clean crisp shadows strictly at ribbon overlaps to make the over-under weave unmistakable at both 1024px and 32px favicon sizes.
+
+TEXT RULES: Strictly no text, no letters, no wordmarks, no numbers, no pseudo-text anywhere on the canvas.
+
+AVOID: 3D glossy glass orbs, circuit board traces, glowing nodes, spider webs, globes, locks, shields, purple/magenta neon cyberpunk, photorealism, clutter, thin hairlines that vanish at small sizes.

@@ -1,0 +1,51 @@
+# EdgeFabric Egress (`edgefabric edge -config /etc/edgefabric/edge.yaml`)
+# Runs alongside Caddy on a public egress host (e.g. 198.51.100.10).
+
+front_listen: "unix:///run/edgefabric/front.sock"
+tunnel_listen: "unix:///run/edgefabric/tunnel.sock"
+tunnel_path: "/api/v1/_sync/carrier"
+
+# HMAC-SHA256 keyring (must be mode 0600; supports SIGHUP hot rotation).
+key_file: "/etc/edgefabric/keys.yaml"
+
+# Local admin UDS (/healthz, /readyz, /stats, POST /upgrade).
+admin_sock: "/run/edgefabric/edge-admin.sock"
+
+# Optional read-only UDS Shadow receiver (Phase 1 shadow validation).
+# shadow_sock: "/run/edgefabric/shadow.sock"
+
+# Optional external DNS/LB readiness probe on the Front listener (disabled by default
+# to prevent public topology/host enumeration). When enabled on a public interface,
+# configure readyz_token so unauthenticated probes receive a silent 404.
+expose_readyz_on_front: false
+readyz_path: "/readyz"
+# readyz_token: "replace-with-random-secret-token"
+
+# EDG2 encoder index & memory guardrails.
+# Note: index_mib is automatically clamped to <= 0.90 * remote LAN cache_mib.
+index_mib: 64
+recipe_mib: 32
+inflight_mib: 128
+
+# Optional inline PNG -> WebP transcoding stage ("off", "shadow", or "webp").
+webp_mode: "off"
+webp_quality: 85
+webp_workers: 2
+webp_wait: "500ms"
+webp_cache_mib: 128
+
+# Zero-silent-plaintext-leak guardrails (recommended on symmetric-traffic-sensitive egresses).
+strict_dedup: false
+# When strict_dedup is true, on_dedup_bypass defaults to "reject_503" (or "zstd" capped by max_zstd_bypass_mib).
+# on_dedup_bypass: "reject_503"
+# max_plain_bypass_kib: 0
+# max_zstd_bypass_mib: 8
+# retry_after_seconds: 2
+
+# Process-level memory & timeout guardrails (GOMEMLIMIT & Linux oom_score_adj).
+mem_limit_mib: 512
+oom_score_adj: 300
+drain_timeout: "10m"
+body_read_timeout: "120s"
+max_body_read_duration: "60m"
+edg2_ack_timeout: "60s"
