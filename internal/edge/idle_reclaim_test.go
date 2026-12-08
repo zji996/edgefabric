@@ -154,10 +154,11 @@ func TestIdleReclaim_AfterAllCarriersDisconnect(t *testing.T) {
 	// Disconnect the only carrier.
 	mc.Close()
 
-	// Wait for the background reaper to automatically reclaim the node after TTL.
+	// Wait for the background reaper to finish reclaiming the node (including
+	// closing its encoder/WebP stage and updating ReclaimedNodes).
 	waitUntil(t, 2*time.Second, "idle node reclaimed", func() bool {
 		_, exists := eng.GetNodeState(nodeID)
-		return !exists
+		return !exists && eng.Stats().ReclaimedNodes >= 1
 	})
 
 	if ns.GetEncoder() != nil {
