@@ -337,3 +337,131 @@ func TestAuthConcurrentVerifyAndReload(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestAuthDialSignVerifyAndRotation(t *testing.T) {
+	sec1 := []byte("dial-secret-current-v1")
+	sec2 := []byte("dial-secret-next-v2")
+	sec3 := []byte("dial-secret-future-v3")
+
+	kr, err := NewKeyRing(sec1, sec2)
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	auth := NewAuthenticator(kr, nil)
+	now := time.Unix(1700010000, 0)
+
+	// Both current and next keys must verify and return (clientID, target).
+	for i, sec := range [][]byte{sec1, sec2} {
+		req := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/dial", nil)
+		if err := SignDialRequest(req, "macbook-pro", "home-ssh", sec, now); err != nil {
+			t.Fatalf("SignDialRequest[%d]: %v", i, err)
+		}
+		clientID, target, err := auth.VerifyDial(req, now)
+		if err != nil {
+			t.Fatalf("VerifyDial[%d]: %v", i, err)
+		}
+		if clientID != "macbook-pro" || target != "home-ssh" {
+			t.Fatalf("VerifyDial[%d] = (%q, %q), want (macbook-pro, home-ssh)", i, clientID, target)
+		}
+	}
+
+	// Rotate keys: sec2 -> current, sec3 -> next; sec1 must fail.
+	if err := kr.SetKeys(sec2, sec3); err != nil {
+		t.Fatalf("SetKeys: %v", err)
+	}
+	reqOld := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/dial", nil)
+	if err := SignDialRequest(reqOld, "macbook-pro", "home-ssh", sec1, now); err != nil {
+		t.Fatalf("SignDialRequest old: %v", err)
+	}
+	if _, _, err := auth.VerifyDial(reqOld, now); !errors.Is(err, ErrAuthInvalidSignature) {
+		t.Fatalf("old key got err=%v, want ErrAuthInvalidSignature", err)
+	}
+
+	for i, sec := range [][]byte{sec2, sec3} {
+		req := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/dial", nil)
+		if err := SignDialRequest(req, "macbook-pro", "home-ssh", sec, now); err != nil {
+			t.Fatalf("SignDialRequest rotated[%d]: %v", i, err)
+		}
+		if _, _, err := auth.VerifyDial(req, now); err != nil {
+			t.Fatalf("VerifyDial rotated[%d]: %v", i, err)
+		}
+	}
+}
+
+func TestAuthDialTamperCrossProtocolReplayAndNoNoncePollution(t *testing.T) {
+	secret := []byte("shared-test-secret-for-domain-isolation")
+	kr, err := NewKeyRing(secret, nil)
+	if err != nil {
+		t.Fatalf("NewKeyRing: %v", err)
+	}
+	auth := NewAuthenticator(kr, nil)
+	now := time.Unix(1700020000, 0)
+
+	// 1. Tampering X-Edge-Target must fail with ErrAuthInvalidSignature and not pollute nonce cache.
+	reqTamper := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/dial", nil)
+	if err := SignDialRequest(reqTamper, "laptop-1", "home-ssh", secret, now); err != nil {
+		t.Fatalf("SignDialRequest: %v", err)
+	}
+	reqTamper.Header.Set(HeaderTarget, "other-ssh")
+	if _, _, err := auth.VerifyDial(reqTamper, now); !errors.Is(err, ErrAuthInvalidSignature) {
+		t.Fatalf("tampered target got err=%v, want ErrAuthInvalidSignature", err)
+	}
+	if got := auth.NonceCount(); got != 0 {
+		t.Fatalf("tampered request polluted nonce cache: got %d, want 0", got)
+	}
+
+	// 2. Cross-protocol replay: Carrier SignRequest MUST NOT verify under VerifyDial
+	// (even if the attacker injects X-Edge-Target), and Dial SignDialRequest MUST NOT verify under Verify.
+	reqCarrier := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/dial", nil)
+	if err := SignRequest(reqCarrier, "lan-node-1", secret, now); err != nil {
+		t.Fatalf("SignRequest: %v", err)
+	}
+	reqCarrier.Header.Set(HeaderTarget, "home-ssh")
+	if _, _, err := auth.VerifyDial(reqCarrier, now); !errors.Is(err, ErrAuthInvalidSignature) {
+		t.Fatalf("carrier->dial cross-replay got err=%v, want ErrAuthInvalidSignature", err)
+	}
+
+	reqDial := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/carrier", nil)
+	if err := SignDialRequest(reqDial, "laptop-1", "home-ssh", secret, now); err != nil {
+		t.Fatalf("SignDialRequest: %v", err)
+	}
+	if _, err := auth.Verify(reqDial, now); !errors.Is(err, ErrAuthInvalidSignature) {
+		t.Fatalf("dial->carrier cross-replay got err=%v, want ErrAuthInvalidSignature", err)
+	}
+	if got := auth.NonceCount(); got != 0 {
+		t.Fatalf("cross-protocol replay polluted nonce cache: got %d, want 0", got)
+	}
+
+	// 3. Unauthenticated flood with random nonces must not pollute nonce cache.
+	wrongSecret := []byte("wrong-attacker-secret")
+	var rnd [16]byte
+	for i := 0; i < 2000; i++ {
+		_, _ = rand.Read(rnd[:])
+		req := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/dial", nil)
+		req.Header.Set(HeaderNonce, hex.EncodeToString(rnd[:]))
+		if err := SignDialRequest(req, "attacker", "home-ssh", wrongSecret, now); err != nil {
+			t.Fatalf("SignDialRequest wrong: %v", err)
+		}
+		if _, _, err := auth.VerifyDial(req, now); !errors.Is(err, ErrAuthInvalidSignature) {
+			t.Fatalf("iter %d: got err=%v, want ErrAuthInvalidSignature", i, err)
+		}
+	}
+	if got := auth.NonceCount(); got != 0 {
+		t.Fatalf("unauthenticated dial flood polluted nonce cache: got %d, want 0", got)
+	}
+
+	// 4. Valid dial request succeeds once, then replay fails with ErrAuthReplay.
+	reqValid := httptest.NewRequest(http.MethodPost, "https://edge.example.com/api/v1/_sync/dial", nil)
+	if err := SignDialRequest(reqValid, "laptop-1", "home-ssh", secret, now); err != nil {
+		t.Fatalf("SignDialRequest valid: %v", err)
+	}
+	if _, _, err := auth.VerifyDial(reqValid, now); err != nil {
+		t.Fatalf("VerifyDial first: %v", err)
+	}
+	if _, _, err := auth.VerifyDial(reqValid, now.Add(5*time.Second)); !errors.Is(err, ErrAuthReplay) {
+		t.Fatalf("VerifyDial replay got err=%v, want ErrAuthReplay", err)
+	}
+	if got := auth.NonceCount(); got != 1 {
+		t.Fatalf("nonce count = %d, want 1", got)
+	}
+}

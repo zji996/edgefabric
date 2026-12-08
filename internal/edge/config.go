@@ -32,6 +32,17 @@ const (
 	DefaultMaxReframeRetries = 2
 	DefaultMaxZstdBypassMiB  = 8
 	DefaultRetryAfterSeconds = 2
+
+	DefaultDialRateLimitBytesPerSec = int64(2 << 20)
+	DefaultDialBurstBytes           = int64(4 << 20)
+	DefaultDialQuotaBytes           = int64(512 << 20)
+	DefaultDialQuotaWindow          = 1 * time.Hour
+	DefaultDialMaxConns             = 8
+	DefaultDialIdleTimeout          = 30 * time.Minute
+	DefaultDialCoalesceDelay        = 3 * time.Millisecond
+	dialCoalesceFlushBytes          = 4 << 10
+	dialStreamInitialWindow         = 128 << 10
+	minDialBurstBytes               = 32 << 10
 )
 
 // TCPListenerConfig declares a static L4 TCP reverse-tunnel listener on Edge.
@@ -61,6 +72,46 @@ type Config struct {
 	// TunnelPath is the exact HTTP POST path for Carrier connections.
 	// Defaults to DefaultTunnelPath ("/api/v1/_sync/carrier").
 	TunnelPath string
+
+	// DialPath is the exact HTTP POST path for stealth Named TCP Dial requests.
+	// Empty disables Named TCP Dial completely with zero impact on Carrier/EDG2.
+	DialPath string
+
+	// DialKeys holds the independent HMAC-SHA256 keyring for Named TCP Dial.
+	// Nil disables Named TCP Dial completely.
+	DialKeys *edgeproto.KeyRing
+
+	// DialAllowedRoutes enforces an Edge-side allowlist of named TCP routes
+	// reachable via DialPath. An empty list denies all targets.
+	DialAllowedRoutes []string
+
+	// DialRateLimitBytesPerSec caps aggregate bidirectional dial throughput.
+	// Zero uses DefaultDialRateLimitBytesPerSec (2 MiB/s); negative disables rate limiting.
+	DialRateLimitBytesPerSec int64
+
+	// DialBurstBytes sets the token bucket burst for dial rate limiting.
+	// Zero uses DefaultDialBurstBytes (4 MiB); floored at 32 KiB when rate limiting is enabled.
+	DialBurstBytes int64
+
+	// DialQuotaBytes caps aggregate bidirectional dial bytes within DialQuotaWindow.
+	// Zero uses DefaultDialQuotaBytes (512 MiB); negative disables quota enforcement.
+	DialQuotaBytes int64
+
+	// DialQuotaWindow sets the sliding window duration for DialQuotaBytes.
+	// Zero uses DefaultDialQuotaWindow (1h).
+	DialQuotaWindow time.Duration
+
+	// DialMaxConns caps concurrent active dial connections.
+	// Zero uses DefaultDialMaxConns (8); negative disables the cap.
+	DialMaxConns int
+
+	// DialIdleTimeout closes dial connections with no bidirectional byte activity.
+	// Zero uses DefaultDialIdleTimeout (30m); negative disables idle timeout.
+	DialIdleTimeout time.Duration
+
+	// DialCoalesceDelay sets the micro-batch coalescing window for downlink writes.
+	// Zero uses DefaultDialCoalesceDelay (3ms); negative disables coalescing.
+	DialCoalesceDelay time.Duration
 
 	// TunnelTLSCert and TunnelTLSKey optionally enable direct TLS 1.3 + h2
 	// termination on the tunnel listener instead of H2C.
@@ -260,6 +311,42 @@ func (c Config) normalized() Config {
 	}
 	if out.RetryAfterSeconds <= 0 {
 		out.RetryAfterSeconds = DefaultRetryAfterSeconds
+	}
+	if out.DialRateLimitBytesPerSec == 0 {
+		out.DialRateLimitBytesPerSec = DefaultDialRateLimitBytesPerSec
+	} else if out.DialRateLimitBytesPerSec < 0 {
+		out.DialRateLimitBytesPerSec = 0
+	}
+	if out.DialBurstBytes == 0 {
+		out.DialBurstBytes = DefaultDialBurstBytes
+	} else if out.DialBurstBytes < 0 {
+		out.DialBurstBytes = 0
+	}
+	if out.DialRateLimitBytesPerSec > 0 && out.DialBurstBytes < minDialBurstBytes {
+		out.DialBurstBytes = minDialBurstBytes
+	}
+	if out.DialQuotaBytes == 0 {
+		out.DialQuotaBytes = DefaultDialQuotaBytes
+	} else if out.DialQuotaBytes < 0 {
+		out.DialQuotaBytes = 0
+	}
+	if out.DialQuotaWindow <= 0 {
+		out.DialQuotaWindow = DefaultDialQuotaWindow
+	}
+	if out.DialMaxConns == 0 {
+		out.DialMaxConns = DefaultDialMaxConns
+	} else if out.DialMaxConns < 0 {
+		out.DialMaxConns = 0
+	}
+	if out.DialIdleTimeout == 0 {
+		out.DialIdleTimeout = DefaultDialIdleTimeout
+	} else if out.DialIdleTimeout < 0 {
+		out.DialIdleTimeout = 0
+	}
+	if out.DialCoalesceDelay == 0 {
+		out.DialCoalesceDelay = DefaultDialCoalesceDelay
+	} else if out.DialCoalesceDelay < 0 {
+		out.DialCoalesceDelay = 0
 	}
 	if out.Logger == nil {
 		out.Logger = slog.Default()

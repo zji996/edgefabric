@@ -27,6 +27,10 @@ type Engine struct {
 	pool     *edgeproto.CarrierPool
 	budget   *edg2.InflightBudget
 
+	dialAuth    *edgeproto.Authenticator
+	dialAllowed map[string]struct{}
+	dialGuard   *dialGuard
+
 	nodesMu sync.RWMutex
 	nodes   map[string]*NodeEncoderState
 
@@ -95,12 +99,29 @@ func New(cfg Config) *Engine {
 		auth = edgeproto.NewAuthenticator(norm.Keys, norm.AuthConfig)
 	}
 
+	var (
+		dialAuth    *edgeproto.Authenticator
+		dialAllowed map[string]struct{}
+		dialG       *dialGuard
+	)
+	if norm.DialPath != "" && norm.DialKeys != nil {
+		dialAuth = edgeproto.NewAuthenticator(norm.DialKeys, norm.AuthConfig)
+		dialAllowed = make(map[string]struct{}, len(norm.DialAllowedRoutes))
+		for _, r := range norm.DialAllowedRoutes {
+			dialAllowed[r] = struct{}{}
+		}
+		dialG = newDialGuard(norm)
+	}
+
 	eng := &Engine{
-		cfg:             norm,
-		auth:            auth,
-		registry:        edgeproto.NewRouteRegistry(),
-		budget:          edg2.NewInflightBudget(norm.InflightLimitBytes),
-		nodes:           make(map[string]*NodeEncoderState),
+		cfg:              norm,
+		auth:             auth,
+		registry:         edgeproto.NewRouteRegistry(),
+		budget:           edg2.NewInflightBudget(norm.InflightLimitBytes),
+		dialAuth:         dialAuth,
+		dialAllowed:      dialAllowed,
+		dialGuard:        dialG,
+		nodes:            make(map[string]*NodeEncoderState),
 		routeGens:       make(map[string]uint64),
 		activeCarriers:   make(map[string]*edgeproto.Carrier),
 		activeTCPConns:   make(map[net.Conn]struct{}),
@@ -229,6 +250,15 @@ func (e *Engine) TCPListenerAddr(name string) string {
 // upgrade, binds or inherits all configured listeners via hotreload.Manager,
 // starts all HTTP/shadow/admin servers, and signals READY to any parent process.
 func (e *Engine) Start(ctx context.Context) error {
+	if e.cfg.DialPath != "" && e.cfg.DialPath == e.cfg.TunnelPath {
+		return fmt.Errorf("edge: dial_path %q must not equal tunnel_path", e.cfg.DialPath)
+	}
+	for i, route := range e.cfg.DialAllowedRoutes {
+		if err := edgeproto.ValidateTCPRouteName(route); err != nil {
+			return fmt.Errorf("edge: dial_allowed_routes[%d] (%q): %w", i, route, err)
+		}
+	}
+
 	e.mu.Lock()
 	if e.started {
 		e.mu.Unlock()

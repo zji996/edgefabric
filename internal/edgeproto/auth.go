@@ -21,10 +21,11 @@ import (
 
 // HTTP authentication headers carried on Carrier connections (§5.1).
 const (
-	HeaderNode  = "X-Edge-Node"
-	HeaderTs    = "X-Edge-Ts"
-	HeaderNonce = "X-Edge-Nonce"
-	HeaderSig   = "X-Edge-Sig"
+	HeaderNode   = "X-Edge-Node"
+	HeaderTarget = "X-Edge-Target"
+	HeaderTs     = "X-Edge-Ts"
+	HeaderNonce  = "X-Edge-Nonce"
+	HeaderSig    = "X-Edge-Sig"
 )
 
 const (
@@ -302,6 +303,27 @@ func computeSignatureMAC(method, host, path, rawQuery, nodeID, ts, nonce string,
 	return mac.Sum(nil)
 }
 
+func computeDialSignatureMAC(method, host, path, rawQuery, clientID, target, ts, nonce string, secret []byte) []byte {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("DIAL\n"))
+	mac.Write([]byte(method))
+	mac.Write([]byte{'\n'})
+	mac.Write([]byte(host))
+	mac.Write([]byte{'\n'})
+	mac.Write([]byte(path))
+	mac.Write([]byte{'\n'})
+	mac.Write([]byte(rawQuery))
+	mac.Write([]byte{'\n'})
+	mac.Write([]byte(clientID))
+	mac.Write([]byte{'\n'})
+	mac.Write([]byte(target))
+	mac.Write([]byte{'\n'})
+	mac.Write([]byte(ts))
+	mac.Write([]byte{'\n'})
+	mac.Write([]byte(nonce))
+	return mac.Sum(nil)
+}
+
 // SignRequest populates X-Edge-Node, X-Edge-Ts, X-Edge-Nonce (generating a
 // random 128-bit hex nonce if not already set on req.Header), and X-Edge-Sig.
 func SignRequest(req *http.Request, nodeID string, secret []byte, now time.Time) error {
@@ -339,6 +361,55 @@ func SignRequest(req *http.Request, nodeID string, secret []byte, now time.Time)
 	sig := computeSignatureMAC(req.Method, normHost, req.URL.Path, req.URL.RawQuery, nodeID, ts, nonce, secret)
 
 	req.Header.Set(HeaderNode, nodeID)
+	req.Header.Set(HeaderTs, ts)
+	req.Header.Set(HeaderNonce, nonce)
+	req.Header.Set(HeaderSig, hex.EncodeToString(sig))
+	return nil
+}
+
+// SignDialRequest populates X-Edge-Node (with clientID), X-Edge-Target,
+// X-Edge-Ts, X-Edge-Nonce (generating a random 128-bit hex nonce if not
+// already set on req.Header), and X-Edge-Sig using the domain-separated
+// "DIAL\n" HMAC-SHA256 construction.
+func SignDialRequest(req *http.Request, clientID, target string, secret []byte, now time.Time) error {
+	if req == nil || req.URL == nil {
+		return ErrAuthMissingHeader
+	}
+	if err := ValidateNodeID(clientID); err != nil {
+		return err
+	}
+	if err := ValidateTCPRouteName(target); err != nil {
+		return err
+	}
+	if len(secret) == 0 {
+		return ErrAuthNoKeys
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
+	}
+
+	nonce := req.Header.Get(HeaderNonce)
+	if nonce == "" {
+		var rnd [16]byte
+		if _, err := rand.Read(rnd[:]); err != nil {
+			return fmt.Errorf("edgeproto: generate nonce: %w", err)
+		}
+		nonce = hex.EncodeToString(rnd[:])
+	} else if err := validateNonce(nonce); err != nil {
+		return err
+	}
+
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+	normHost := normalizeAuthHost(host)
+
+	ts := strconv.FormatInt(now.Unix(), 10)
+	sig := computeDialSignatureMAC(req.Method, normHost, req.URL.Path, req.URL.RawQuery, clientID, target, ts, nonce, secret)
+
+	req.Header.Set(HeaderNode, clientID)
+	req.Header.Set(HeaderTarget, target)
 	req.Header.Set(HeaderTs, ts)
 	req.Header.Set(HeaderNonce, nonce)
 	req.Header.Set(HeaderSig, hex.EncodeToString(sig))
@@ -476,6 +547,96 @@ func (a *Authenticator) Verify(req *http.Request, now time.Time) (string, error)
 
 	a.nonces[cacheKey] = now.Add(a.nonceTTL)
 	return nodeID, nil
+}
+
+// VerifyDial authenticates a Named TCP Dial request at time now and returns
+// the verified clientID and target TCP route name.
+//
+// Strict verification order (identical to Verify, with domain separation):
+//  1. Required headers present + clientID, target, and nonce syntax validation
+//  2. Timestamp parse + |now - ts| <= MaxClockSkew
+//  3. Constant-time HMAC-SHA256 verification against current/next keys using "DIAL\n" prefix
+//  4. Bounded replay-cache lookup and insertion (ONLY after step 3 passes)
+func (a *Authenticator) VerifyDial(req *http.Request, now time.Time) (clientID, target string, err error) {
+	if req == nil || req.URL == nil {
+		return "", "", ErrAuthMissingHeader
+	}
+
+	clientID = req.Header.Get(HeaderNode)
+	target = req.Header.Get(HeaderTarget)
+	tsStr := req.Header.Get(HeaderTs)
+	nonce := req.Header.Get(HeaderNonce)
+	sigHex := req.Header.Get(HeaderSig)
+	if clientID == "" || target == "" || tsStr == "" || nonce == "" || sigHex == "" {
+		return "", "", ErrAuthMissingHeader
+	}
+	if err := ValidateNodeID(clientID); err != nil {
+		return "", "", err
+	}
+	if err := ValidateTCPRouteName(target); err != nil {
+		return "", "", err
+	}
+	if err := validateNonce(nonce); err != nil {
+		return "", "", err
+	}
+
+	tsSec, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil {
+		return "", "", ErrAuthInvalidTimestamp
+	}
+	skew := now.Sub(time.Unix(tsSec, 0))
+	if skew < -a.maxClockSkew || skew > a.maxClockSkew {
+		return "", "", ErrAuthClockSkew
+	}
+
+	if len(sigHex) != sha256.Size*2 {
+		return "", "", ErrAuthInvalidSignature
+	}
+	gotSig, err := hex.DecodeString(sigHex)
+	if err != nil || len(gotSig) != sha256.Size {
+		return "", "", ErrAuthInvalidSignature
+	}
+
+	if a.keys == nil {
+		return "", "", ErrAuthNoKeys
+	}
+	cur, nxt := a.keys.snapshot()
+	if len(cur) == 0 {
+		return "", "", ErrAuthNoKeys
+	}
+
+	normHost := normalizeAuthHost(req.Host)
+	expectedCur := computeDialSignatureMAC(req.Method, normHost, req.URL.Path, req.URL.RawQuery, clientID, target, tsStr, nonce, cur)
+	valid := hmac.Equal(gotSig, expectedCur)
+	if !valid && len(nxt) > 0 {
+		expectedNext := computeDialSignatureMAC(req.Method, normHost, req.URL.Path, req.URL.RawQuery, clientID, target, tsStr, nonce, nxt)
+		valid = hmac.Equal(gotSig, expectedNext)
+	}
+	if !valid {
+		return "", "", ErrAuthInvalidSignature
+	}
+
+	// Only reach the nonce cache after full cryptographic verification succeeds.
+	cacheKey := "dial\x00" + clientID + "\x00" + nonce
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if exp, exists := a.nonces[cacheKey]; exists {
+		if now.Before(exp) {
+			return "", "", ErrAuthReplay
+		}
+		delete(a.nonces, cacheKey)
+	}
+
+	if len(a.nonces) >= a.maxNonceEntries {
+		a.pruneLocked(now)
+	}
+	if len(a.nonces) >= a.maxNonceEntries {
+		return "", "", ErrNonceCacheFull
+	}
+
+	a.nonces[cacheKey] = now.Add(a.nonceTTL)
+	return clientID, target, nil
 }
 
 // NonceCount returns the current number of entries stored in the replay cache.

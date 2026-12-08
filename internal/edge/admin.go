@@ -66,6 +66,7 @@ type StatsSnapshot struct {
 	InflightLimit         int64                `json:"inflight_limit"`
 	Shadow                ShadowStats          `json:"shadow"`
 	ReclaimedNodes        uint64               `json:"reclaimed_nodes,omitempty"`
+	Dial                  *DialStats           `json:"dial,omitempty"`
 	Nodes                 map[string]NodeStats `json:"nodes"`
 }
 
@@ -189,6 +190,12 @@ func (e *Engine) Stats() StatsSnapshot {
 		uplinkAsymmetry = float64(totalOrigBytes+totalPlainBypassBytes) / float64(denom)
 	}
 
+	var dialStats *DialStats
+	if e.dialEnabled() {
+		s := e.dialGuard.stats(time.Now())
+		dialStats = &s
+	}
+
 	return StatsSnapshot{
 		Draining:              e.draining.Load(),
 		StrictDedup:           e.cfg.StrictDedup,
@@ -205,6 +212,7 @@ func (e *Engine) Stats() StatsSnapshot {
 			QueuedBytes: e.shadowUsed.Load(),
 		},
 		ReclaimedNodes: e.reclaimedNodes.Load(),
+		Dial:           dialStats,
 		Nodes:          nodeStats,
 	}
 }

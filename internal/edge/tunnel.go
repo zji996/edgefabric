@@ -47,6 +47,10 @@ func (e *Engine) newTunnelServer() *http.Server {
 }
 
 func (e *Engine) serveTunnel(w http.ResponseWriter, r *http.Request) {
+	if e.dialEnabled() && r.URL.Path == e.cfg.DialPath {
+		e.serveDial(w, r)
+		return
+	}
 	// Any non-matching path, non-POST method, or auth failure returns a silent
 	// 404 Not Found without leaking any internal tunnel information (§3, §5.1).
 	if r.URL.Path != e.cfg.TunnelPath || r.Method != http.MethodPost {
