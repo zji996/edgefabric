@@ -758,6 +758,9 @@ func (e *Engine) sendEDG2Stream(
 			if mp.ForceRaw || reframeAttempts > DefaultMaxReframeRetries {
 				retryKind = edgeproto.EDG2RetryKindRaw
 				retryData = body
+			} else if curEnc == nil {
+				_ = stream.Reset(edgemux.ErrCodeCancel)
+				return nil, nil, activeCarrier, errors.New("edg2 reframe: node encoder closed")
 			} else {
 				newRes, reErr := curEnc.EncodeFrame2(body, edg2.CompressAuto, e.cfg.EDG2Options)
 				if reErr == nil {
