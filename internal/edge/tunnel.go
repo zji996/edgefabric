@@ -163,13 +163,14 @@ func (e *Engine) serveTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, _, err := e.getOrCreateNode(
+	ns, _, err := e.getOrCreateNode(
 		nodeID,
 		remoteHello.BaseEpoch,
 		remoteHello.InstanceGen,
 		remoteHello.CacheBytes,
 		remoteHello.RecipeBytes,
-	); err != nil {
+	)
+	if err != nil {
 		e.cfg.Logger.Error("edge: failed to initialize node state", "node_id", nodeID, "err", err)
 		return
 	}
@@ -187,8 +188,10 @@ func (e *Engine) serveTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	carrier.SetCapabilities(remoteHello.Capabilities)
 	if err := e.pool.Add(carrier); err != nil {
+		e.markNodeDisconnectedIfIdle(nodeID, time.Now())
 		return
 	}
+	ns.clearDisconnected()
 	e.trackCarrier(carrier)
 	e.notifyCarrierReady()
 	if hsRTT > 0 {
@@ -198,6 +201,7 @@ func (e *Engine) serveTunnel(w http.ResponseWriter, r *http.Request) {
 		carrier.SetClosed(true)
 		e.pool.Remove(nodeID, carrierID)
 		e.untrackCarrier(carrierID)
+		e.markNodeDisconnectedIfIdle(nodeID, time.Now())
 	}()
 
 	// Periodically sync heartbeat EWMA RTT into CarrierPool degradation detector,

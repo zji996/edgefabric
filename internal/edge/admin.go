@@ -65,6 +65,7 @@ type StatsSnapshot struct {
 	InflightUsed          int64                `json:"inflight_used"`
 	InflightLimit         int64                `json:"inflight_limit"`
 	Shadow                ShadowStats          `json:"shadow"`
+	ReclaimedNodes        uint64               `json:"reclaimed_nodes,omitempty"`
 	Nodes                 map[string]NodeStats `json:"nodes"`
 }
 
@@ -203,7 +204,8 @@ func (e *Engine) Stats() StatsSnapshot {
 			Errors:      e.shadowErrors.Load(),
 			QueuedBytes: e.shadowUsed.Load(),
 		},
-		Nodes: nodeStats,
+		ReclaimedNodes: e.reclaimedNodes.Load(),
+		Nodes:          nodeStats,
 	}
 }
 

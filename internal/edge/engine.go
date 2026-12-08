@@ -83,6 +83,8 @@ type Engine struct {
 
 	proactiveDrainMu sync.Mutex
 	proactiveDrainAt map[string]time.Time
+
+	reclaimedNodes atomic.Uint64
 }
 
 // New constructs an Edge Engine with cfg. Call Start to bind listeners and begin serving.
@@ -390,6 +392,11 @@ func (e *Engine) Start(ctx context.Context) error {
 				e.cfg.Logger.Error("edge: admin server stopped", "err", err)
 			}
 		}()
+	}
+
+	if e.cfg.NodeIdleTTL > 0 && e.cfg.NodeIdleCheckInterval > 0 {
+		e.bgWG.Add(1)
+		go e.runIdleReaper(runCtx)
 	}
 
 	// During an L3a SIGUSR2 upgrade where routes/nodes were inherited, notify the

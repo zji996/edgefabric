@@ -43,6 +43,7 @@ type edgeYAMLConfig struct {
 	MemLimitMiB         int64  `yaml:"mem_limit_mib"`
 	OOMScoreAdj         int    `yaml:"oom_score_adj"`
 	DrainTimeout        string `yaml:"drain_timeout"`
+	NodeIdleTTL         string `yaml:"node_idle_ttl"`
 	BodyReadTimeout     string `yaml:"body_read_timeout"`
 	MaxBodyReadDuration string `yaml:"max_body_read_duration"`
 	EDG2AckTimeout      string `yaml:"edg2_ack_timeout"`
@@ -78,6 +79,18 @@ func parseListenAddr(raw string) (network, addr string, err error) {
 		return "unix", p, nil
 	}
 	return "tcp", raw, nil
+}
+
+func parseNodeIdleTTL(raw string) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("parse node_idle_ttl %q: %w", raw, err)
+	}
+	return d, nil
 }
 
 func runEdge(args []string) error {
@@ -255,6 +268,10 @@ func runEdge(args []string) error {
 			return fmt.Errorf("parse drain_timeout %q: %w", yc.DrainTimeout, err)
 		}
 	}
+	nodeIdleTTL, err := parseNodeIdleTTL(yc.NodeIdleTTL)
+	if err != nil {
+		return err
+	}
 	var bodyReadTimeout time.Duration
 	if yc.BodyReadTimeout != "" {
 		bodyReadTimeout, err = time.ParseDuration(yc.BodyReadTimeout)
@@ -360,6 +377,7 @@ func runEdge(args []string) error {
 		InflightLimitBytes:  yc.InflightMiB << 20,
 		WebPConfig:          webpCfg,
 		DrainTimeout:        drainTimeout,
+		NodeIdleTTL:         nodeIdleTTL,
 		BodyReadTimeout:     bodyReadTimeout,
 		MaxBodyReadDuration: maxBodyReadDuration,
 		EDG2AckTimeout:      edg2AckTimeout,

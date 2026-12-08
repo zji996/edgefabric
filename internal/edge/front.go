@@ -643,6 +643,9 @@ func (e *Engine) sendEDG2Stream(
 	}
 
 	enc := ns.GetEncoder()
+	if enc == nil {
+		return nil, nil, carrier, errors.New("edg2 encode: node encoder closed")
+	}
 	res, err := enc.EncodeFrame2(body, edg2.CompressAuto, e.cfg.EDG2Options)
 	if err != nil {
 		return nil, nil, carrier, fmt.Errorf("edg2 encode: %w", err)

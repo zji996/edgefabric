@@ -299,7 +299,16 @@ func (e *Engine) handleEDG2Segmented(
 			}
 		}
 
-		res, encErr := ns.GetEncoder().EncodeSegment2(seg, frameScratch[:0], edg2.CompressAuto, e.cfg.EDG2Options)
+		enc := ns.GetEncoder()
+		if enc == nil {
+			clearReadDeadline()
+			_ = writeSegAbort(ctx, stream, seg.Index, http.StatusBadGateway, "edg2 encoder closed")
+			_ = stream.Reset(edgemux.ErrCodeCancel)
+			ns.edg2Errors.Add(1)
+			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+			return
+		}
+		res, encErr := enc.EncodeSegment2(seg, frameScratch[:0], edg2.CompressAuto, e.cfg.EDG2Options)
 		if encErr != nil {
 			clearReadDeadline()
 			_ = writeSegAbort(ctx, stream, seg.Index, http.StatusBadGateway, "edg2 encode error")

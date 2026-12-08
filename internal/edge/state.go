@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/zji996/edgefabric/pkg/edg2"
 	"github.com/zji996/edgefabric/internal/edgeproto"
@@ -34,13 +36,14 @@ var (
 type NodeEncoderState struct {
 	NodeID string
 
-	mu          sync.RWMutex
-	baseEpoch   string
-	instanceGen uint64
-	indexBytes  int64
-	recipeBytes int64
-	routeGen    uint64
-	hasRouteGen bool
+	mu             sync.RWMutex
+	baseEpoch      string
+	instanceGen    uint64
+	indexBytes     int64
+	recipeBytes    int64
+	routeGen       uint64
+	hasRouteGen    bool
+	disconnectedAt time.Time
 
 	encoder atomic.Pointer[edg2.EncoderState]
 	WebP    *webpstage.Stage
@@ -192,10 +195,35 @@ func (n *NodeEncoderState) resetRouteGen() {
 	n.mu.Unlock()
 }
 
+// DisconnectedAt returns the timestamp when all Carriers for this node became
+// disconnected, or the zero time if the node is currently active.
+func (n *NodeEncoderState) DisconnectedAt() time.Time {
+	if n == nil {
+		return time.Time{}
+	}
+	n.mu.RLock()
+	t := n.disconnectedAt
+	n.mu.RUnlock()
+	return t
+}
+
+func (n *NodeEncoderState) clearDisconnected() {
+	if n == nil {
+		return
+	}
+	n.mu.Lock()
+	n.disconnectedAt = time.Time{}
+	n.mu.Unlock()
+}
+
 func (n *NodeEncoderState) close() {
+	if n == nil {
+		return
+	}
 	if n.WebP != nil {
 		n.WebP.Close()
 	}
+	n.SetEncoder(nil)
 }
 
 func (e *Engine) newWebPStage() (*webpstage.Stage, error) {
@@ -239,6 +267,10 @@ func (e *Engine) getOrCreateNode(nodeID, baseEpoch string, instanceGen uint64, r
 		e.nodesMu.Unlock()
 		return ns, alignedIndex, nil
 	}
+	// Clear disconnectedAt under nodesMu -> ns.mu before releasing nodesMu so a
+	// concurrent reapIdleNodes sweep cannot evict ns while this Carrier is
+	// attaching to it.
+	ns.clearDisconnected()
 	e.nodesMu.Unlock()
 
 	ns.mu.Lock()
@@ -298,6 +330,108 @@ func (e *Engine) hasNodes() bool {
 	n := len(e.nodes)
 	e.nodesMu.RUnlock()
 	return n > 0
+}
+
+// markNodeDisconnectedIfIdle records the disconnect timestamp on nodeID's state
+// if and only if no Carriers remain in the pool for nodeID. Checking the pool
+// under ns.mu serializes against concurrent Carrier attach/clearDisconnected.
+func (e *Engine) markNodeDisconnectedIfIdle(nodeID string, now time.Time) {
+	e.nodesMu.RLock()
+	ns, ok := e.nodes[nodeID]
+	e.nodesMu.RUnlock()
+	if !ok {
+		return
+	}
+	ns.mu.Lock()
+	if len(e.pool.List(nodeID)) == 0 && ns.disconnectedAt.IsZero() {
+		ns.disconnectedAt = now
+	}
+	ns.mu.Unlock()
+}
+
+// reapIdleNodes lazily reclaims NodeEncoderState entries whose Carriers have
+// all been disconnected for at least NodeIdleTTL. It returns the number of
+// reclaimed nodes.
+func (e *Engine) reapIdleNodes(now time.Time) int {
+	ttl := e.cfg.NodeIdleTTL
+	if ttl <= 0 {
+		return 0
+	}
+
+	type reapedEntry struct {
+		id      string
+		ns      *NodeEncoderState
+		idleFor time.Duration
+	}
+	var reaped []reapedEntry
+
+	// Lock order: nodesMu -> ns.mu -> pool.mu (never acquire routeSyncMu or
+	// proactiveDrainMu while holding nodesMu).
+	e.nodesMu.Lock()
+	for id, ns := range e.nodes {
+		ns.mu.RLock()
+		disconnAt := ns.disconnectedAt
+		idle := !disconnAt.IsZero() && now.Sub(disconnAt) >= ttl && len(e.pool.List(id)) == 0
+		ns.mu.RUnlock()
+		if !idle {
+			continue
+		}
+		delete(e.nodes, id)
+		reaped = append(reaped, reapedEntry{
+			id:      id,
+			ns:      ns,
+			idleFor: now.Sub(disconnAt),
+		})
+	}
+	e.nodesMu.Unlock()
+
+	if len(reaped) == 0 {
+		return 0
+	}
+
+	for _, entry := range reaped {
+		removedRoutes := 0
+		e.routeSyncMu.Lock()
+		// Re-verify under routeSyncMu that the node did not reconnect right
+		// after deletion before pruning its route generation and routes.
+		if _, exists := e.GetNodeState(entry.id); !exists && len(e.pool.List(entry.id)) == 0 {
+			delete(e.routeGens, entry.id)
+			removedRoutes = e.registry.RemoveNode(entry.id)
+		}
+		e.routeSyncMu.Unlock()
+
+		if _, exists := e.GetNodeState(entry.id); !exists {
+			e.proactiveDrainMu.Lock()
+			delete(e.proactiveDrainAt, entry.id)
+			e.proactiveDrainMu.Unlock()
+		}
+
+		// Close WebP workers and release encoder references outside all locks.
+		entry.ns.close()
+
+		e.cfg.Logger.Info("edge: reclaimed idle node state",
+			"node_id", entry.id,
+			"idle_for", entry.idleFor.Round(time.Millisecond),
+			"removed_routes", removedRoutes,
+		)
+	}
+
+	e.reclaimedNodes.Add(uint64(len(reaped)))
+	return len(reaped)
+}
+
+func (e *Engine) runIdleReaper(ctx context.Context) {
+	defer e.bgWG.Done()
+	ticker := time.NewTicker(e.cfg.NodeIdleCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			e.reapIdleNodes(now)
+		}
+	}
 }
 
 // ExportHotState streams all per-node encoder states (BaseEpoch, InstanceGen,
@@ -458,6 +592,7 @@ func (e *Engine) ImportHotState(r io.Reader) error {
 	}
 
 	imported := make(map[string]*NodeEncoderState, nodeCount)
+	importNow := time.Now()
 	cleanupImported := func() {
 		for _, ns := range imported {
 			ns.close()
@@ -552,15 +687,20 @@ func (e *Engine) ImportHotState(r io.Reader) error {
 			return fmt.Errorf("%w: invalid webp presence flag %d", ErrCorruptHotState, flagBuf[0])
 		}
 
+		var disconnAt time.Time
+		if len(e.pool.List(nodeID)) == 0 {
+			disconnAt = importNow
+		}
 		ns := &NodeEncoderState{
-			NodeID:      nodeID,
-			baseEpoch:   baseEpoch,
-			instanceGen: instanceGen,
-			indexBytes:  indexBytes,
-			recipeBytes: recipeBytes,
-			routeGen:    routeGen,
-			hasRouteGen: hasRouteGen,
-			WebP:        stage,
+			NodeID:         nodeID,
+			baseEpoch:      baseEpoch,
+			instanceGen:    instanceGen,
+			indexBytes:     indexBytes,
+			recipeBytes:    recipeBytes,
+			routeGen:       routeGen,
+			hasRouteGen:    hasRouteGen,
+			disconnectedAt: disconnAt,
+			WebP:           stage,
 		}
 		ns.SetEncoder(enc)
 		imported[nodeID] = ns

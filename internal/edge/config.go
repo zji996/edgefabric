@@ -22,6 +22,9 @@ const (
 	DefaultBodyReadTimeout     = 120 * time.Second
 	DefaultMaxBodyReadDuration = 60 * time.Minute
 	DefaultDrainTimeout        = 10 * time.Minute
+	DefaultNodeIdleTTL         = 30 * time.Minute
+	minNodeIdleCheckInterval   = 10 * time.Millisecond
+	maxNodeIdleCheckInterval   = 1 * time.Minute
 	DefaultShadowWorkers     = 4
 	DefaultShadowQueueSize   = 64
 	DefaultShadowMaxMemory   = int64(64 << 20)
@@ -148,6 +151,17 @@ type Config struct {
 	// DrainTimeout bounds graceful drain of in-flight requests and Carriers.
 	DrainTimeout time.Duration
 
+	// NodeIdleTTL bounds how long a disconnected node's isolated NodeEncoderState
+	// (EDG2 encoder index, WebP stage) and stale route metadata are retained after
+	// all of its Carriers disconnect. Zero uses DefaultNodeIdleTTL (30m);
+	// negative explicitly disables idle node reclamation.
+	NodeIdleTTL time.Duration
+
+	// NodeIdleCheckInterval optionally overrides the background sweep period for
+	// idle node reclamation. When <= 0 and NodeIdleTTL > 0, it defaults to
+	// min(NodeIdleTTL/4, 1m) with a 10ms floor.
+	NodeIdleCheckInterval time.Duration
+
 	// MemLimits optionally applies GOMEMLIMIT and oom_score_adj on Start.
 	MemLimits edg2.MemoryLimits
 
@@ -203,6 +217,21 @@ func (c Config) normalized() Config {
 	}
 	if out.DrainTimeout <= 0 {
 		out.DrainTimeout = DefaultDrainTimeout
+	}
+	if out.NodeIdleTTL == 0 {
+		out.NodeIdleTTL = DefaultNodeIdleTTL
+	} else if out.NodeIdleTTL < 0 {
+		out.NodeIdleTTL = 0
+	}
+	if out.NodeIdleTTL > 0 && out.NodeIdleCheckInterval <= 0 {
+		interval := out.NodeIdleTTL / 4
+		if interval > maxNodeIdleCheckInterval {
+			interval = maxNodeIdleCheckInterval
+		}
+		if interval < minNodeIdleCheckInterval {
+			interval = minNodeIdleCheckInterval
+		}
+		out.NodeIdleCheckInterval = interval
 	}
 	if out.ShadowWorkers <= 0 {
 		out.ShadowWorkers = DefaultShadowWorkers
