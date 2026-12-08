@@ -54,12 +54,12 @@
 
 ## 目录结构
 
-- [`cmd/edgefabric/`](cmd/edgefabric/)：主程序 CLI（`version` / `edge` / `lan`）、`godebug*.go` TLS 指纹锁定与真实 Caddy v2.11+ / L4 TCP E2E 测试
+- [`cmd/edgefabric/`](cmd/edgefabric/)：主程序 CLI（`version` / `edge` / `lan` / `dial`）、`godebug*.go` TLS 指纹锁定与真实 Caddy v2.11+ / L4 TCP E2E 测试
 - [`cmd/anytls-console/`](cmd/anytls-console/)：多 Key AnyTLS v1/v2 兼容服务端 + 单二进制内嵌 Web 管理控制台 + 内置 `edg2_stream` 解码器（默认 `:9443` / `127.0.0.1:19443` 与老 `:8443` 零冲突共存）
 - [`pkg/`](pkg/)：可复用核心协议与服务端库（`edg2` 流式分块去重、`webpstage` 流式内联转码、`anytlsconsole` 多 Key 服务端与控制台引擎）
 - [`internal/`](internal/)：边缘数据面与基础设施内部包（`edge`、`lan`、`edgemux`、`edgeproto`、`hotreload`、`webpnative`）
 - [`docs/assets/`](docs/assets/)：EdgeFabric 品牌 Logo（`edgefabric-logo.png`）与 README 题图（`edgefabric-banner.webp`）
-- [`configs/`](configs/)：脱敏生产样例配置（`Caddyfile.example`、`edge.example.yaml`、`lan.example.yaml`、`routes.example.yaml`、`keys.example.yaml`）
+- [`configs/`](configs/)：脱敏生产样例配置（`Caddyfile.example`、`edge.example.yaml`、`lan.example.yaml`、`dial.example.yaml`、`routes.example.yaml`、`keys.example.yaml`）
 - [`scripts/anytls/`](scripts/anytls/)：AnyTLS 服务端与 `anytls-dedup` 安装、运维与全隔离回归测试套件（详见 [scripts/anytls/README.md](scripts/anytls/README.md)）
 - [`scripts/anytls-console/`](scripts/anytls-console/)：多 Key `anytls-console` 共存安装器、Caddy 反代片段生成与全隔离回归测试套件（详见 [scripts/anytls-console/README.md](scripts/anytls-console/README.md)）
 - [`scripts/chaos/`](scripts/chaos/)：本地 Docker + `tc netem` 多容器弱网混沌实验台（详见 [scripts/chaos/README.md](scripts/chaos/README.md)）
@@ -87,6 +87,9 @@ CGO_ENABLED=0 go build -trimpath -o ./edgefabric ./cmd/edgefabric
 # 热操作：
 #   kill -HUP <lan_pid>     # 原子重载 routes.yaml 与 egresses 列表
 #   ./edgefabric lan -config configs/lan.example.yaml -handoff-from /run/edgefabric/lan-handoff.sock
+
+# 隐匿命名 TCP 拨号客户端（支持 SSH ProxyCommand stdio 透传与 -listen 本地转发，参考 configs/dial.example.yaml）
+./edgefabric dial -config configs/dial.example.yaml -listen 127.0.0.1:2222
 ```
 
 ### 2. 部署与运维 AnyTLS 服务端（`scripts/anytls/`）

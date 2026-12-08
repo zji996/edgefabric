@@ -53,6 +53,112 @@ type edgeYAMLConfig struct {
 	MaxZstdBypassMiB    *int   `yaml:"max_zstd_bypass_mib"`
 	RetryAfterSeconds   *int   `yaml:"retry_after_seconds"`
 	SkipKeyPermCheck    bool   `yaml:"skip_key_perm_check"`
+
+	DialPath           string   `yaml:"dial_path"`
+	DialKeyFile        string   `yaml:"dial_key_file"`
+	DialAllowedRoutes  []string `yaml:"dial_allowed_routes"`
+	DialRateLimitKiBPS int64    `yaml:"dial_rate_limit_kibps"`
+	DialBurstKiB       int64    `yaml:"dial_burst_kib"`
+	DialQuotaMiB       int64    `yaml:"dial_quota_mib"`
+	DialQuotaWindow    string   `yaml:"dial_quota_window"`
+	DialMaxConns       int      `yaml:"dial_max_conns"`
+	DialIdleTimeout    string   `yaml:"dial_idle_timeout"`
+	DialCoalesceDelay  string   `yaml:"dial_coalesce_delay"`
+}
+
+type parsedEdgeDialConfig struct {
+	DialPath                 string
+	DialKeys                 *edgeproto.KeyRing
+	DialAllowedRoutes        []string
+	DialRateLimitBytesPerSec int64
+	DialBurstBytes           int64
+	DialQuotaBytes           int64
+	DialQuotaWindow          time.Duration
+	DialMaxConns             int
+	DialIdleTimeout          time.Duration
+	DialCoalesceDelay        time.Duration
+}
+
+func scaleSignedShift(val int64, shift uint) int64 {
+	if val < 0 {
+		return -1
+	}
+	if val == 0 {
+		return 0
+	}
+	return val << shift
+}
+
+func parseEdgeDialConfig(yc *edgeYAMLConfig, keyOpts *edgeproto.KeyFileOptions) (parsedEdgeDialConfig, error) {
+	var out parsedEdgeDialConfig
+
+	dialPath := strings.TrimSpace(yc.DialPath)
+	dialKeyFile := strings.TrimSpace(yc.DialKeyFile)
+	if (dialPath == "") != (dialKeyFile == "") {
+		return out, errors.New("dial_path and dial_key_file must both be configured when enabling Named TCP Dial")
+	}
+
+	tunnelPath := strings.TrimSpace(yc.TunnelPath)
+	if tunnelPath == "" {
+		tunnelPath = edge.DefaultTunnelPath
+	}
+	if dialPath != "" {
+		if !strings.HasPrefix(dialPath, "/") {
+			return out, fmt.Errorf("dial_path %q must start with '/'", dialPath)
+		}
+		if dialPath == tunnelPath {
+			return out, fmt.Errorf("dial_path %q must not equal tunnel_path %q", dialPath, tunnelPath)
+		}
+	}
+
+	for i, name := range yc.DialAllowedRoutes {
+		if err := edgeproto.ValidateTCPRouteName(name); err != nil {
+			return out, fmt.Errorf("dial_allowed_routes[%d]: %w", i, err)
+		}
+	}
+
+	if raw := strings.TrimSpace(yc.DialQuotaWindow); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return out, fmt.Errorf("parse dial_quota_window %q: %w", raw, err)
+		}
+		if d <= 0 {
+			return out, fmt.Errorf("dial_quota_window %q must be > 0", raw)
+		}
+		out.DialQuotaWindow = d
+	}
+	if raw := strings.TrimSpace(yc.DialIdleTimeout); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return out, fmt.Errorf("parse dial_idle_timeout %q: %w", raw, err)
+		}
+		out.DialIdleTimeout = d
+	}
+	if raw := strings.TrimSpace(yc.DialCoalesceDelay); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return out, fmt.Errorf("parse dial_coalesce_delay %q: %w", raw, err)
+		}
+		out.DialCoalesceDelay = d
+	}
+
+	if dialKeyFile != "" {
+		dialKeys, err := edgeproto.LoadKeyRing(dialKeyFile, keyOpts)
+		if err != nil {
+			return out, fmt.Errorf("load dial_key_file %q: %w", dialKeyFile, err)
+		}
+		out.DialKeys = dialKeys
+	}
+
+	out.DialPath = dialPath
+	if len(yc.DialAllowedRoutes) > 0 {
+		out.DialAllowedRoutes = append([]string(nil), yc.DialAllowedRoutes...)
+	}
+	out.DialRateLimitBytesPerSec = scaleSignedShift(yc.DialRateLimitKiBPS, 10)
+	out.DialBurstBytes = scaleSignedShift(yc.DialBurstKiB, 10)
+	out.DialQuotaBytes = scaleSignedShift(yc.DialQuotaMiB, 20)
+	out.DialMaxConns = yc.DialMaxConns
+	return out, nil
 }
 
 func parseListenAddr(raw string) (network, addr string, err error) {
@@ -260,6 +366,11 @@ func runEdge(args []string) error {
 	if err != nil {
 		return fmt.Errorf("load key-file %q: %w", yc.KeyFile, err)
 	}
+	dialCfg, err := parseEdgeDialConfig(&yc, keyOpts)
+	if err != nil {
+		return err
+	}
+	dialKeys := dialCfg.DialKeys
 
 	var drainTimeout time.Duration
 	if yc.DrainTimeout != "" {
@@ -363,8 +474,18 @@ func runEdge(args []string) error {
 		TCPListeners:        yc.TCPListeners,
 		TunnelNetwork:       tunnelNet,
 		TunnelAddr:          tunnelAddr,
-		TunnelPath:          yc.TunnelPath,
-		TunnelTLSCert:       yc.TunnelTLSCert,
+		TunnelPath:               yc.TunnelPath,
+		DialPath:                 dialCfg.DialPath,
+		DialKeys:                 dialCfg.DialKeys,
+		DialAllowedRoutes:        dialCfg.DialAllowedRoutes,
+		DialRateLimitBytesPerSec: dialCfg.DialRateLimitBytesPerSec,
+		DialBurstBytes:           dialCfg.DialBurstBytes,
+		DialQuotaBytes:           dialCfg.DialQuotaBytes,
+		DialQuotaWindow:          dialCfg.DialQuotaWindow,
+		DialMaxConns:             dialCfg.DialMaxConns,
+		DialIdleTimeout:          dialCfg.DialIdleTimeout,
+		DialCoalesceDelay:        dialCfg.DialCoalesceDelay,
+		TunnelTLSCert:            yc.TunnelTLSCert,
 		TunnelTLSKey:        yc.TunnelTLSKey,
 		ShadowSocket:        yc.ShadowSock,
 		AdminSocket:         yc.AdminSock,
@@ -427,6 +548,13 @@ func runEdge(args []string) error {
 					logger.Error("edge keyring reload failed; keeping previous keys", "err", err)
 				} else {
 					logger.Info("edge keyring reloaded", "has_next", keys.HasNext())
+				}
+				if dialKeys != nil {
+					if err := dialKeys.ReloadFile(yc.DialKeyFile, keyOpts); err != nil {
+						logger.Error("edge dial keyring reload failed; keeping previous dial keys", "err", err)
+					} else {
+						logger.Info("edge dial keyring reloaded", "has_next", dialKeys.HasNext())
+					}
 				}
 
 			case syscall.SIGUSR2:

@@ -1,0 +1,42 @@
+# EdgeFabric Named TCP Dial Client (`edgefabric dial -config ~/.config/edgefabric/dial.yaml`)
+# Connects to Edge over standard TLS 1.3 + HTTP/2 (:443) and dials a pre-approved
+# named TCP route (arbitrary host:port dialing is prohibited).
+
+# Edge Named TCP Dial endpoint URL (https:// required in production; e.g. 198.51.100.10).
+url: "https://edge.example.com/api/v1/_sync/dial"
+
+# Client identifier included in HMAC-SHA256 signature (optional; defaults to sanitized hostname).
+client_id: "laptop-work"
+
+# Named TCP route allowlisted on Edge (`dial_allowed_routes`) and configured on LAN (`tcp_routes`).
+target: "home-ssh"
+
+# Independent dial HMAC keyring (must be mode 0600; supports SIGHUP reload in -listen mode).
+key_file: "/etc/edgefabric/dial-keys.yaml"
+
+# Optional local TCP forwarder address. Leave empty for SSH ProxyCommand (stdio) mode.
+# listen: "127.0.0.1:2222"
+
+# Handshake & 200 OK response header timeout (never terminates established SSH streams).
+connect_timeout: "15s"
+
+# Keep false in production; set true only for self-signed/IP test endpoints.
+insecure_skip_verify: false
+
+# ---------------------------------------------------------------------------
+# Example ~/.ssh/config (ProxyCommand stdio mode — zero open local ports):
+#
+#   Host home-lan
+#     HostName home-ssh.example.test
+#     User ops
+#     ProxyCommand edgefabric dial -config ~/.config/edgefabric/dial.yaml
+#     ServerAliveInterval 30
+#     ServerAliveCountMax 3
+#
+# Or override target per host via CLI flag:
+#
+#   Host forgejo-git
+#     HostName forgejo.example.test
+#     User git
+#     ProxyCommand edgefabric dial -config ~/.config/edgefabric/dial.yaml -target forgejo-ssh
+# ---------------------------------------------------------------------------

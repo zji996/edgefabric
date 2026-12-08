@@ -49,3 +49,17 @@ drain_timeout: "10m"
 body_read_timeout: "120s"
 max_body_read_duration: "60m"
 edg2_ack_timeout: "60s"
+
+# Optional stealth Named TCP Dial endpoint (disabled unless BOTH dial_path and dial_key_file are set).
+# Uses an independent HMAC keyring (SIGHUP-reloadable) and strict Edge-side route allowlist.
+# dial_path: "/api/v1/_sync/dial"
+# dial_key_file: "/etc/edgefabric/dial-keys.yaml"
+# dial_allowed_routes:
+#   - "home-ssh"
+# dial_rate_limit_kibps: 2048   # 0 = default 2 MiB/s; < 0 = unlimited
+# dial_burst_kib: 4096          # 0 = default 4 MiB; < 0 = floor (32 KiB when rate limit enabled)
+# dial_quota_mib: 512           # 0 = default 512 MiB per window; < 0 = unlimited
+# dial_quota_window: "1h"       # sliding window duration (default 1h)
+# dial_max_conns: 8             # 0 = default 8; < 0 = unlimited
+# dial_idle_timeout: "30m"      # 0 = default 30m; negative (e.g. "-1s") disables
+# dial_coalesce_delay: "3ms"    # 0 = default 3ms; negative (e.g. "-1ms") disables

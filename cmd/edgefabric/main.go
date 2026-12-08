@@ -15,6 +15,7 @@ Usage:
   edgefabric version
   edgefabric edge [flags]
   edgefabric lan  [flags]
+  edgefabric dial [flags]
 
 Run "edgefabric <subcommand> -h" for subcommand flags.
 `, version, runtime.Version())
@@ -38,6 +39,11 @@ func main() {
 	case "lan":
 		if err := runLan(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "edgefabric lan: %v\n", err)
+			os.Exit(1)
+		}
+	case "dial":
+		if err := runDial(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "edgefabric dial: %v\n", err)
 			os.Exit(1)
 		}
 	default:
