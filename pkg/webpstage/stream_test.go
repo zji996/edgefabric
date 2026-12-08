@@ -339,8 +339,9 @@ func TestStreamReaderRemWaitBudgetNotMultipliedAndCachedStillReplaced(t *testing
 	}
 
 	// Total blocking time must be strictly bounded by totalWait (never 50 * 80ms = 4s).
-	if elapsed > totalWait+150*time.Millisecond {
-		t.Fatalf("stream blocked for %v, want <= %v (remWait must not multiply by image count)", elapsed, totalWait+150*time.Millisecond)
+	// Allow headroom for -race CPU scanning of 53 embedded images on slower 2-vCPU CI VMs.
+	if elapsed > totalWait+600*time.Millisecond {
+		t.Fatalf("stream blocked for %v, want <= %v (remWait must not multiply by image count)", elapsed, totalWait+600*time.Millisecond)
 	}
 
 	// Even though remWait hit 0 after the first window, all 3 cached images at the

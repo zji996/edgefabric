@@ -2,8 +2,11 @@ package edg2
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -67,18 +70,30 @@ func TestPreferOOMKillOnlyRaises(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
+	curVal, err := strconv.Atoi(strings.TrimSpace(string(cur)))
+	if err != nil {
+		t.Skipf("unexpected oom_score_adj value %q: %v", string(cur), err)
+	}
+	target := 300
+	if curVal >= target {
+		target = curVal + 100
+	}
+	if target > 1000 {
+		t.Skipf("current oom_score_adj %d too high to raise further", curVal)
+	}
+	want := fmt.Sprintf("%d\n", target)
 	t.Cleanup(func() { os.WriteFile(path, cur, 0) })
-	if err := PreferOOMKill(300); err != nil {
+	if err := PreferOOMKill(target); err != nil {
 		t.Skipf("cannot raise oom_score_adj in this environment: %v", err)
 	}
-	if got, _ := os.ReadFile(path); string(got) != "300\n" {
-		t.Fatalf("oom_score_adj %q, want 300", got)
+	if got, _ := os.ReadFile(path); string(got) != want {
+		t.Fatalf("oom_score_adj %q, want %q", got, want)
 	}
-	if err := PreferOOMKill(200); err != nil {
+	if err := PreferOOMKill(target - 100); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(path); string(got) != "300\n" {
-		t.Fatalf("lowered to %q", got)
+	if got, _ := os.ReadFile(path); string(got) != want {
+		t.Fatalf("lowered to %q, want %q", got, want)
 	}
 }
 
